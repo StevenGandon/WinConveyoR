@@ -11,7 +11,9 @@ class PatternCompiler(object):
     def __init__(self):
         self.patterns: list = []
 
-    def add_pattern(self, pattern: str, charset: str = "utf8", standard: str = "full_ansi", consts: dict = {}, include_higher_standard: bool = True):
+    def add_pattern(self, pattern: str, charset: str = "utf8", standard: str = "full_ansi", consts: dict = None, include_higher_standard: bool = True):
+        if consts is None:
+            consts = {}
         self.patterns.append(PatternCompiled(pattern, charset, standard, consts, include_higher_standard=include_higher_standard))
 
     def get_pattern(self, charset: str, standard: str, priority_charset: tuple, priority_standard: tuple):

@@ -2,7 +2,9 @@ from threading import Thread
 from time import time
 
 class JobResult(object):
-    def __init__(self, status_crash = False, return_value = None, job_id: int = 0, name: str = "uknown", delta_time = 0, cout = []):
+    def __init__(self, status_crash = False, return_value = None, job_id: int = 0, name: str = "uknown", delta_time = 0, cout = None):
+        if cout is None:
+            cout = []
         self.status_crash = status_crash
         self.return_value = return_value
         self.delta_time = delta_time
@@ -14,8 +16,8 @@ class Job(object):
     _job_id = 0
 
     def __init__(self, callback, *, name = None, on_end = None):
-        self._callback = callback
         self._thread = Thread(target=self._run)
+        self._callback = callback
 
         self.name = f"job#{Job._job_id}" if (not name) else name
 

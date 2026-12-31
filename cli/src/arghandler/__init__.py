@@ -22,7 +22,7 @@ class ArgumentNecessaryMissing(ArgumentHandlerException):
     pass
 
 class GenericArgument(object):
-    def __init__(self, name: str = "unknown", typing = str, inclusion: list = [], exclusion: list = [], necessary: bool = False, args_after: int = 0, value = None):
+    def __init__(self, name: str = "unknown", typing = str, inclusion: list = None, exclusion: list = None, necessary: bool = False, args_after: int = 0, value = None):
         self.name = name
         try:
             self.value = list(map(typing, value)) if isinstance(value, Iterable) and not isinstance(value, (str, bytes, bytearray)) else typing(value)
@@ -30,8 +30,8 @@ class GenericArgument(object):
             raise InvalidArgumentType(f"invalid argument type for argument {name}, got: {value}, expected: {typing}.")
         self.args_after = args_after
         self.typing = typing
-        self.exclusion = exclusion
-        self.inclusion = inclusion
+        self.exclusion = exclusion if exclusion is not None else []
+        self.inclusion = inclusion if inclusion is not None else []
         self.necessary = necessary
 
     def build_arguments(self):
@@ -51,10 +51,10 @@ class ArgumentParserSettings(object):
     def define_argument(self, typing = str, name=None) -> None:
         self.arguments.append(GenericArgument(name if name is not None else f"argument#{len(self.arguments)}", typing))
 
-    def define_option(self, key, typing = str, name=None, inclusion = [], exclusion = [], necessary = False, args_after: int = 0) -> None:
+    def define_option(self, key, typing = str, name=None, inclusion = None, exclusion = None, necessary = False, args_after: int = 0) -> None:
         self.options[key] = GenericArgument(name if name is not None else key, typing, inclusion, exclusion, necessary, args_after)
 
-    def define_parameter(self, key, typing = str, name=None, inclusion = [], exclusion = [], necessary = False) -> None:
+    def define_parameter(self, key, typing = str, name=None, inclusion = None, exclusion = None, necessary = False) -> None:
         self.parameters[key] = GenericArgument(name if name is not None else key, typing, inclusion, exclusion, necessary)
 
     def validate(self):
