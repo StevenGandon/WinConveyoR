@@ -2,22 +2,26 @@
 #include <stdio.h>
 
 #ifdef _WIN32
-#    include <windows.h>
+    #include <windows.h>
 #else
-#    include <dirent.h>
-#    include <pwd.h>
-#    include <sys/stat.h>
-#    include <sys/wait.h>
+    #include <pwd.h>
+    #include <sys/stat.h>
 #endif
 
 /** @brief Highest valid permission bits (setuid/setgid/sticky + rwxrwxrwx). */
-#define VM_MODE_MAX     07777
+#define VM_MODE_MAX 07777
+/** @brief Permission bits kept when a file is copied. */
+#define VM_MODE_PERMISSIONS 0777
 /** @brief Numeric base of a textual mode ("0755"). */
-#define VM_MODE_BASE    8
+#define VM_MODE_BASE 8
 /** @brief Windows: owner write bit, cleared means read-only. */
 #define VM_MODE_OWNER_W 0200
 
 #include "vm_internal.h"
+#include "file_utils.h"
+#include "process.h"
+
+/* ── Copies ──────────────────────────────────────────────────────────────── */
 
 #ifdef _WIN32
 
@@ -26,321 +30,191 @@ int vm_copy_file(const char *from, const char *to)
     return (CopyFileA(from, to, FALSE) ? 0 : -1);
 }
 
-static int vm_remove_tree_recursive(const char *path)
+#else
+
+static int vm_copy_content(int fd_from, int fd_to)
 {
-    WIN32_FIND_DATAA fd;
-    HANDLE h;
-    char pattern[VM_BUF_SIZE];
-    char child[VM_BUF_SIZE];
-    DWORD attrs;
-
-    attrs = GetFileAttributesA(path);
-    if (attrs == INVALID_FILE_ATTRIBUTES)
-        return (-1);
-
-    if (!(attrs & FILE_ATTRIBUTE_DIRECTORY))
-        return (DeleteFileA(path) ? 0 : -1);
-
-    snprintf(pattern, sizeof(pattern), "%s\\*", path);
-    h = FindFirstFileA(pattern, &fd);
-    if (h == INVALID_HANDLE_VALUE)
-        return (-1);
-
-    do {
-        if (strcmp(fd.cFileName, ".") == 0 || strcmp(fd.cFileName, "..") == 0)
-            continue;
-        snprintf(child, sizeof(child), "%s\\%s", path, fd.cFileName);
-        if (vm_remove_tree_recursive(child) != 0) {
-            FindClose(h);
-            return (-1);
-        }
-    } while (FindNextFileA(h, &fd));
-
-    FindClose(h);
-    return (RemoveDirectoryA(path) ? 0 : -1);
-}
-
-static int vm_copy_tree_recursive(const char *from, const char *to)
-{
-    WIN32_FIND_DATAA fd;
-    HANDLE h;
-    char pattern[VM_BUF_SIZE];
-    char src_child[VM_BUF_SIZE];
-    char dst_child[VM_BUF_SIZE];
-    DWORD attrs;
-
-    attrs = GetFileAttributesA(from);
-    if (attrs == INVALID_FILE_ATTRIBUTES)
-        return (-1);
-
-    if (!(attrs & FILE_ATTRIBUTE_DIRECTORY))
-        return vm_copy_file(from, to);
-
-    if (!CreateDirectoryA(to, NULL) && GetLastError() != ERROR_ALREADY_EXISTS)
-        return (-1);
-
-    snprintf(pattern, sizeof(pattern), "%s\\*", from);
-    h = FindFirstFileA(pattern, &fd);
-    if (h == INVALID_HANDLE_VALUE)
-        return (-1);
-
-    do {
-        if (strcmp(fd.cFileName, ".") == 0 || strcmp(fd.cFileName, "..") == 0)
-            continue;
-        snprintf(src_child, sizeof(src_child), "%s\\%s", from, fd.cFileName);
-        snprintf(dst_child, sizeof(dst_child), "%s\\%s", to, fd.cFileName);
-        if (vm_copy_tree_recursive(src_child, dst_child) != 0) {
-            FindClose(h);
-            return (-1);
-        }
-    } while (FindNextFileA(h, &fd));
-
-    FindClose(h);
-    return (0);
-}
-
-#else /* POSIX */
-
-int vm_copy_file(const char *from, const char *to)
-{
-    int fd_from;
-    int fd_to;
     unsigned char buf[VM_BUF_SIZE];
     ssize_t nread;
     ssize_t nwritten;
     ssize_t w;
 
-    fd_from = open(from, O_RDONLY);
-    if (fd_from < 0)
-        return (-1);
-
-    fd_to = open(to, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-    if (fd_to < 0) {
-        (void)close(fd_from);
-        return (-1);
-    }
-
     while ((nread = read(fd_from, buf, sizeof(buf))) > 0) {
         nwritten = 0;
         while (nwritten < nread) {
             w = write(fd_to, buf + nwritten, (size_t)(nread - nwritten));
-            if (w < 0) {
-                (void)close(fd_from);
-                (void)close(fd_to);
+            if (w < 0)
                 return (-1);
-            }
             nwritten += w;
         }
     }
-
-    (void)close(fd_from);
-    (void)close(fd_to);
     return (nread < 0 ? -1 : 0);
 }
 
-static int vm_remove_tree_recursive(const char *path)
+/* the permissions follow the file: a program stays executable */
+int vm_copy_file(const char *from, const char *to)
 {
-    DIR *dir;
-    struct dirent *entry;
     struct stat st;
-    char child[VM_BUF_SIZE];
+    int fd_from = open(from, O_RDONLY);
+    int fd_to;
+    int rc;
 
-    if (lstat(path, &st) != 0)
+    if (fd_from < 0)
         return (-1);
-
-    if (!S_ISDIR(st.st_mode))
-        return unlink(path);
-
-    dir = opendir(path);
-    if (!dir)
+    if (fstat(fd_from, &st) != 0 || (unlink(to) != 0 && errno != ENOENT)) {   /* a running program can be replaced, not rewritten */
+        (void)close(fd_from);
         return (-1);
-
-    while ((entry = readdir(dir)) != NULL) {
-        if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0)
-            continue;
-        snprintf(child, sizeof(child), "%s/%s", path, entry->d_name);
-        if (vm_remove_tree_recursive(child) != 0) {
-            closedir(dir);
-            return (-1);
-        }
     }
-
-    closedir(dir);
-    return rmdir(path);
+    fd_to = open(to, O_WRONLY | O_CREAT | O_EXCL, st.st_mode & VM_MODE_PERMISSIONS);
+    if (fd_to < 0) {
+        (void)close(fd_from);
+        return (-1);
+    }
+    rc = vm_copy_content(fd_from, fd_to);
+    (void)close(fd_from);
+    if (close(fd_to) != 0)
+        rc = -1;
+    return (rc);
 }
 
-static int vm_copy_tree_recursive(const char *from, const char *to)
+static int vm_copy_link(const char *from, const char *to)
 {
-    DIR *dir;
-    struct dirent *entry;
-    struct stat st;
-    char src_child[VM_BUF_SIZE];
-    char dst_child[VM_BUF_SIZE];
+    char target[VM_BUF_SIZE];
+    ssize_t len = readlink(from, target, sizeof(target) - 1);
 
-    if (lstat(from, &st) != 0)
+    if (len < 0)
         return (-1);
-
-    if (!S_ISDIR(st.st_mode))
-        return vm_copy_file(from, to);
-
-    if (mkdir(to, st.st_mode & 07777) != 0 && errno != EEXIST)
+    target[len] = '\0';
+    if (unlink(to) != 0 && errno != ENOENT)
         return (-1);
-
-    dir = opendir(from);
-    if (!dir)
-        return (-1);
-
-    while ((entry = readdir(dir)) != NULL) {
-        if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0)
-            continue;
-        snprintf(src_child, sizeof(src_child), "%s/%s", from, entry->d_name);
-        snprintf(dst_child, sizeof(dst_child), "%s/%s", to, entry->d_name);
-        if (vm_copy_tree_recursive(src_child, dst_child) != 0) {
-            closedir(dir);
-            return (-1);
-        }
-    }
-
-    closedir(dir);
-    return (0);
+    return symlink(target, to);
 }
 
 #endif /* _WIN32 */
 
-static int vm_handle_noop(struct vm_arg_value *args, uint32_t count)
+static int vm_copy_tree(const char *from, const char *to);
+
+static int vm_copy_child(const char *dir, const char *name, void *data)
 {
-    (void)args; (void)count;
-    return (0);
+    char src_child[VM_BUF_SIZE];
+    char dst_child[VM_BUF_SIZE];
+
+    if (join_path(src_child, sizeof(src_child), dir, name) != 0
+        || join_path(dst_child, sizeof(dst_child), (const char *)data, name) != 0)
+        return (-1);
+    return vm_copy_tree(src_child, dst_child);
 }
 
-static int vm_handle_mkdir(struct vm_arg_value *args, uint32_t count)
+static int vm_copy_tree(const char *from, const char *to)
 {
-    (void)count;
 #ifdef _WIN32
-    if (!CreateDirectoryA(args[0].v.str.data[0], NULL) &&
-        GetLastError() != ERROR_ALREADY_EXISTS)
+    DWORD attrs = GetFileAttributesA(from);
+
+    if (attrs == INVALID_FILE_ATTRIBUTES)
         return (-1);
+    if (!(attrs & FILE_ATTRIBUTE_DIRECTORY))
+        return vm_copy_file(from, to);
 #else
-    if (mkdir(args[0].v.str.data[0], 0755) != 0 && errno != EEXIST)
+    struct stat st;
+
+    if (lstat(from, &st) != 0)
         return (-1);
+    if (S_ISLNK(st.st_mode))
+        return vm_copy_link(from, to);
+    if (!S_ISDIR(st.st_mode))
+        return vm_copy_file(from, to);
 #endif
+    if (mkdir_p(to) != 0)
+        return (-1);
+    return visit_dir(from, vm_copy_child, (void *)to);
+}
+
+static int vm_handle_noop(struct _wizard_vm_s *vm, struct vm_arg_value *args, uint32_t count)
+{
+    (void)vm;
+    (void)args;
+    (void)count;
     return (0);
 }
 
-static int vm_handle_copy(struct vm_arg_value *args, uint32_t count)
+static int vm_handle_mkdir(struct _wizard_vm_s *vm, struct vm_arg_value *args, uint32_t count)
 {
+    (void)vm;
+    (void)count;
+    return mkdir_p(args[0].v.str.data[0]);
+}
+
+static int vm_handle_copy(struct _wizard_vm_s *vm, struct vm_arg_value *args, uint32_t count)
+{
+    (void)vm;
     (void)count;
     return vm_copy_file(args[0].v.str.data[0], args[1].v.str.data[0]);
 }
 
-static int vm_handle_run(struct vm_arg_value *args, uint32_t count)
+static int vm_handle_run(struct _wizard_vm_s *vm, struct vm_arg_value *args, uint32_t count)
 {
+    uint32_t argc = args[1].count;
+    const char **argv = (const char **)malloc(sizeof(*argv) * ((size_t)argc + 2));
+    uint32_t i;
+    int rc;
+
+    (void)vm;
     (void)count;
-#ifdef _WIN32
-    STARTUPINFOA si;
-    PROCESS_INFORMATION pi;
-    DWORD exit_code;
-    char cmdline[VM_BUF_SIZE];
-    uint32_t i;
-    int len;
-
-    memset(&si, 0, sizeof(si));
-    si.cb = sizeof(si);
-
-    len = snprintf(cmdline, sizeof(cmdline), "%s", args[0].v.str.data[0]);
-    for (i = 0; i < args[1].count && len < (int)sizeof(cmdline) - 1; i++)
-        len += snprintf(cmdline + len, sizeof(cmdline) - len,
-                        " %s", args[1].v.str.data[i]);
-
-    if (!CreateProcessA(NULL, cmdline, NULL, NULL, FALSE, 0, NULL, NULL,
-                        &si, &pi))
-        return (-1);
-
-    WaitForSingleObject(pi.hProcess, INFINITE);
-    GetExitCodeProcess(pi.hProcess, &exit_code);
-    CloseHandle(pi.hProcess);
-    CloseHandle(pi.hThread);
-    return (exit_code == 0 ? 0 : -1);
-#else
-    char **argv;
-    uint32_t argc;
-    uint32_t i;
-    pid_t pid;
-    int status;
-
-    argc = args[1].count;
-    argv = (char **)malloc(sizeof(char *) * (argc + 2));
     if (!argv)
         return (-1);
-
     argv[0] = args[0].v.str.data[0];
     for (i = 0; i < argc; i++)
         argv[i + 1] = args[1].v.str.data[i];
     argv[argc + 1] = NULL;
-
-    pid = fork();
-    if (pid < 0) { (void)free(argv); return (-1); }
-    if (pid == 0) { execvp(argv[0], argv); _exit(127); }
-
-    waitpid(pid, &status, 0);
+    rc = run_process(argv);
     (void)free(argv);
-
-    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0)
-        return (-1);
-    return (0);
-#endif
+    return (rc);
 }
 
-static int vm_handle_chmod(struct vm_arg_value *args, uint32_t count)
+static int vm_set_mode(const char *path, unsigned long mode)
 {
-    (void)count;
 #ifdef _WIN32
-    DWORD attrs = GetFileAttributesA(args[0].v.str.data[0]);
+    DWORD attrs = GetFileAttributesA(path);
 
     if (attrs == INVALID_FILE_ATTRIBUTES)
         return (-1);
-    if (args[1].v.u16[0] & VM_MODE_OWNER_W)
-        attrs &= ~FILE_ATTRIBUTE_READONLY;
+    if (mode & VM_MODE_OWNER_W)
+        attrs &= ~(DWORD)FILE_ATTRIBUTE_READONLY;
     else
         attrs |= FILE_ATTRIBUTE_READONLY;
-    return (SetFileAttributesA(args[0].v.str.data[0], attrs) ? 0 : -1);
+    return (SetFileAttributesA(path, attrs) ? 0 : -1);
 #else
-    return chmod(args[0].v.str.data[0], (mode_t)args[1].v.u16[0]);
+    return chmod(path, (mode_t)mode);
 #endif
 }
 
-static int vm_handle_chmod_str(struct vm_arg_value *args, uint32_t count)
+static int vm_handle_chmod(struct _wizard_vm_s *vm, struct vm_arg_value *args, uint32_t count)
+{
+    (void)vm;
+    (void)count;
+    return vm_set_mode(args[0].v.str.data[0], args[1].v.u16[0]);
+}
+
+static int vm_handle_chmod_str(struct _wizard_vm_s *vm, struct vm_arg_value *args, uint32_t count)
 {
     const char *text = args[1].v.str.data[0];
     char *end = NULL;
     unsigned long mode;
 
+    (void)vm;
     (void)count;
     mode = strtoul(text, &end, VM_MODE_BASE);
     if (end == text || *end != '\0' || mode > VM_MODE_MAX)
         return (-1);
-#ifdef _WIN32
-    {
-        DWORD attrs = GetFileAttributesA(args[0].v.str.data[0]);
-
-        if (attrs == INVALID_FILE_ATTRIBUTES)
-            return (-1);
-        if (mode & VM_MODE_OWNER_W)
-            attrs &= ~FILE_ATTRIBUTE_READONLY;
-        else
-            attrs |= FILE_ATTRIBUTE_READONLY;
-        return (SetFileAttributesA(args[0].v.str.data[0], attrs) ? 0 : -1);
-    }
-#else
-    return chmod(args[0].v.str.data[0], (mode_t)mode);
-#endif
+    return vm_set_mode(args[0].v.str.data[0], mode);
 }
 
-static int vm_handle_chown(struct vm_arg_value *args, uint32_t count)
+static int vm_handle_chown(struct _wizard_vm_s *vm, struct vm_arg_value *args, uint32_t count)
 {
+    (void)vm;
     (void)count;
 #ifdef _WIN32
-    /* TODO: ownership through ACLs (SetNamedSecurityInfo), no-op for now */
+    /* files belong to the user who installs them; ACLs are not translated */
     (void)args;
     return (0);
 #else
@@ -352,40 +226,68 @@ static int vm_handle_chown(struct vm_arg_value *args, uint32_t count)
 #endif
 }
 
-static int vm_handle_remove(struct vm_arg_value *args, uint32_t count)
+/* an uninstall must go on when the user already deleted something by hand */
+static int vm_handle_remove(struct _wizard_vm_s *vm, struct vm_arg_value *args, uint32_t count)
 {
+    const char *path = args[0].v.str.data[0];
+
+    (void)vm;
     (void)count;
 #ifdef _WIN32
-    return (DeleteFileA(args[0].v.str.data[0]) ? 0 : -1);
+    if (DeleteFileA(path))
+        return (0);
+    return (GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND) ? 0 : -1;
 #else
-    return unlink(args[0].v.str.data[0]);
+    return (unlink(path) == 0 || errno == ENOENT) ? 0 : -1;
 #endif
 }
 
-static int vm_handle_remove_tree(struct vm_arg_value *args, uint32_t count)
+/* a dangling link exists: path_exists() would follow it */
+static int vm_is_missing(const char *path)
 {
-    (void)count;
-    return vm_remove_tree_recursive(args[0].v.str.data[0]);
-}
-
-static int vm_handle_copy_tree(struct vm_arg_value *args, uint32_t count)
-{
-    (void)count;
-    return vm_copy_tree_recursive(args[0].v.str.data[0], args[1].v.str.data[0]);
-}
-
-static int vm_handle_rmdir(struct vm_arg_value *args, uint32_t count)
-{
-    (void)count;
 #ifdef _WIN32
-    return (RemoveDirectoryA(args[0].v.str.data[0]) ? 0 : -1);
+    return GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES;
 #else
-    return rmdir(args[0].v.str.data[0]);
+    struct stat st;
+
+    return lstat(path, &st) != 0 && errno == ENOENT;
 #endif
 }
 
-static int vm_handle_move(struct vm_arg_value *args, uint32_t count)
+static int vm_handle_remove_tree(struct _wizard_vm_s *vm, struct vm_arg_value *args, uint32_t count)
 {
+    const char *path = args[0].v.str.data[0];
+
+    (void)vm;
+    (void)count;
+    return vm_is_missing(path) ? 0 : remove_tree(path);
+}
+
+static int vm_handle_copy_tree(struct _wizard_vm_s *vm, struct vm_arg_value *args, uint32_t count)
+{
+    (void)vm;
+    (void)count;
+    return vm_copy_tree(args[0].v.str.data[0], args[1].v.str.data[0]);
+}
+
+static int vm_handle_rmdir(struct _wizard_vm_s *vm, struct vm_arg_value *args, uint32_t count)
+{
+    const char *path = args[0].v.str.data[0];
+
+    (void)vm;
+    (void)count;
+    if (vm_is_missing(path))
+        return (0);
+#ifdef _WIN32
+    return (RemoveDirectoryA(path) ? 0 : -1);
+#else
+    return rmdir(path);
+#endif
+}
+
+static int vm_handle_move(struct _wizard_vm_s *vm, struct vm_arg_value *args, uint32_t count)
+{
+    (void)vm;
     (void)count;
 #ifdef _WIN32
     return (MoveFileA(args[0].v.str.data[0], args[1].v.str.data[0]) ? 0 : -1);
@@ -394,28 +296,92 @@ static int vm_handle_move(struct vm_arg_value *args, uint32_t count)
 #endif
 }
 
+/* ── Integration with the system: see integration.h ──────────────────────── */
+
+static int vm_handle_env(struct _wizard_vm_s *vm, struct vm_arg_value *args, uint32_t count)
+{
+    (void)count;
+    if (!vm->integration)
+        return (-1);
+    return integration_env(vm->integration, args[0].v.str.data[0], args[1].v.str.data[0]);
+}
+
+static int vm_handle_path_add(struct _wizard_vm_s *vm, struct vm_arg_value *args, uint32_t count)
+{
+    (void)count;
+    if (!vm->integration)
+        return (-1);
+    return integration_path_add(vm->integration, args[0].v.str.data[0]);
+}
+
+static int vm_handle_registry(struct _wizard_vm_s *vm, struct vm_arg_value *args, uint32_t count)
+{
+    (void)count;
+    if (!vm->integration)
+        return (-1);
+    return integration_registry(vm->integration, args[0].v.str.data[0], args[1].v.str.data[0],
+                                args[2].v.str.data[0], args[3].v.str.data[0]);
+}
+
+static int vm_handle_shortcut(struct _wizard_vm_s *vm, struct vm_arg_value *args, uint32_t count)
+{
+    struct shortcut_s shortcut = {
+        .name = args[0].v.str.data[0],
+        .target = args[1].v.str.data[0],
+        .args = args[2].v.str.data[0],
+        .icon = args[3].v.str.data[0],
+        .location = args[4].v.str.data[0],
+    };
+
+    (void)count;
+    if (!vm->integration)
+        return (-1);
+    return integration_shortcut(vm->integration, &shortcut);
+}
+
+static int vm_handle_service(struct _wizard_vm_s *vm, struct vm_arg_value *args, uint32_t count)
+{
+    (void)count;
+    if (!vm->integration)
+        return (-1);
+    return integration_service(vm->integration, args[0].v.str.data[0], args[1].v.str.data[0],
+                               args[2].v.str.data[0]);
+}
+
+static int vm_handle_watch(struct _wizard_vm_s *vm, struct vm_arg_value *args, uint32_t count)
+{
+    (void)count;
+    if (!vm->integration)
+        return (-1);
+    return integration_watch(vm->integration, args[0].v.str.data[0], args[1].v.str.data[0]);
+}
+
 static const struct vm_handler_version *vm_get_versions(void)
 {
     static const struct vm_handler_entry table_v0[] = {
-        { "noop",        vm_handle_noop },
-        { "mkdir",       vm_handle_mkdir },
-        { "copy",        vm_handle_copy },
-        { "run",         vm_handle_run },
-        { "chmod",       vm_handle_chmod },
-        { "remove",      vm_handle_remove },
-        { "remove_tree", vm_handle_remove_tree },
-        { "copy_tree",   vm_handle_copy_tree },
-        { "rmdir",       vm_handle_rmdir },
-        { "move",        vm_handle_move },
-        { "move_tree",   vm_handle_move },
-        { "chown",       vm_handle_chown },
-        { "chmod_str",   vm_handle_chmod_str },
-        { NULL,          NULL }
-    };
+        {"noop", vm_handle_noop},
+        {"mkdir", vm_handle_mkdir},
+        {"copy", vm_handle_copy},
+        {"run", vm_handle_run},
+        {"chmod", vm_handle_chmod},
+        {"remove", vm_handle_remove},
+        {"remove_tree", vm_handle_remove_tree},
+        {"copy_tree", vm_handle_copy_tree},
+        {"rmdir", vm_handle_rmdir},
+        {"move", vm_handle_move},
+        {"move_tree", vm_handle_move},
+        {"chown", vm_handle_chown},
+        {"chmod_str", vm_handle_chmod_str},
+        {"env", vm_handle_env},
+        {"path_add", vm_handle_path_add},
+        {"registry", vm_handle_registry},
+        {"shortcut", vm_handle_shortcut},
+        {"service", vm_handle_service},
+        {"watch", vm_handle_watch},
+        {NULL, NULL}};
     static const struct vm_handler_version versions[] = {
-        { 0, table_v0 },
-        { 0, NULL }
-    };
+        {0, table_v0},
+        {0, NULL}};
     return (versions);
 }
 

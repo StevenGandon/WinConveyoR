@@ -1,9 +1,13 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { Search, Package as PackageIcon, Download, Upload, X, AlertCircle, HardDrive, Trash2, FileText } from 'lucide-react';
 import { toast } from 'sonner';
-import { searchPackages, uploadPackage, downloadUrl, deletePackage, PackageOut } from '../services/api';
+import { searchPackages, uploadPackage, downloadUrl, deletePackage, sourceUrl, PackageOut } from '../services/api';
+import { useCli } from '../context/CliContext';
+import type { InstallOptions, PackageOption } from '../context/CliContext';
+import { usePackages } from '../context/PackageContext';
 import { useAuth } from '../context/AuthContext';
 import { logActivity } from '../services/activity';
+import InstallOptionsDialog from '../components/install/InstallOptionsDialog';
 import Header from '../components/layout/Header';
 import Card from '../components/ui/Card';
 import Button from '../components/ui/Button';
@@ -17,6 +21,9 @@ function formatSize(bytes: number): string {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
+
+// the exact build of the hub
+const specOf = (pkg: PackageOut) => `${pkg.name}:${pkg.version}`;
 
 const CommunityHubPage: React.FC = () => {
   const { token, user } = useAuth();
@@ -63,6 +70,28 @@ const CommunityHubPage: React.FC = () => {
       else toast.error(`Download of ${filename} ${state}`);
     });
   }, []);
+
+  // F28 — install a built package: the hub serves it as a source of its own
+  const { busy, runInstall, runOptions } = useCli();
+  const { refreshInstalled } = usePackages();
+  const [installing, setInstalling] = useState<{ pkg: PackageOut; options: PackageOption[] } | null>(null);
+
+  const openInstall = async (pkg: PackageOut) => {
+    const options = await runOptions(specOf(pkg), undefined, sourceUrl(pkg.id));
+    if (options === null) return;
+    setSelected(null);
+    setInstalling({ pkg, options });
+  };
+
+  const handleInstall = async (opts: InstallOptions) => {
+    if (!installing) return;
+    const { pkg } = installing;
+    setInstalling(null);
+    const result = await runInstall(specOf(pkg), { ...opts, source: sourceUrl(pkg.id) });
+    if (result.code !== 0) return;
+    logActivity('installed', pkg.name, result.version);
+    await refreshInstalled();
+  };
 
   // Owner-only delete of a published package.
   const [deleting, setDeleting] = useState(false);
@@ -191,6 +220,18 @@ const CommunityHubPage: React.FC = () => {
           deleting={deleting}
           onClose={() => setSelected(null)}
           onDelete={() => handleDelete(selected)}
+          installDisabled={busy}
+          onInstall={() => openInstall(selected)}
+        />
+      )}
+
+      {installing && (
+        <InstallOptionsDialog
+          packageName={installing.pkg.name}
+          options={installing.options}
+          onCancel={() => setInstalling(null)}
+          onConfirm={handleInstall}
+          onLoadOptions={(procedure) => runOptions(specOf(installing.pkg), procedure, sourceUrl(installing.pkg.id))}
         />
       )}
 
@@ -218,9 +259,13 @@ interface DetailProps {
   deleting: boolean;
   onClose: () => void;
   onDelete: () => void;
+  installDisabled: boolean;
+  onInstall: () => void;
 }
 
-const PackageDetail: React.FC<DetailProps> = ({ pkg, canDelete, deleting, onClose, onDelete }) => (
+const PackageDetail: React.FC<DetailProps> = ({
+  pkg, canDelete, deleting, onClose, onDelete, installDisabled, onInstall,
+}) => (
   <div
     className="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4"
     onClick={onClose}
@@ -256,6 +301,11 @@ const PackageDetail: React.FC<DetailProps> = ({ pkg, canDelete, deleting, onClos
             <Badge variant="info" size="sm">{pkg.machine}</Badge>
             <Badge variant="neutral" size="sm">{formatSize(pkg.size)}</Badge>
           </div>
+          {pkg.kind === 'built' && (
+            <p className="text-xs text-wc-muted dark:text-wc-muted-dark">
+              Shared by a member and not checked by the hub: its procedure runs on your computer.
+            </p>
+          )}
           {pkg.depends.length > 0 && (
             <div className="text-xs text-wc-muted dark:text-wc-muted-dark">
               <span className="font-medium">Depends: </span>{pkg.depends.join(', ')}
@@ -286,16 +336,21 @@ const PackageDetail: React.FC<DetailProps> = ({ pkg, canDelete, deleting, onClos
             )}
           </div>
           <div className="flex gap-2">
-            {/* installing straight from the hub is not supported yet: the CLI only installs
-                from mirrors. The span carries the tooltip (disabled buttons get no hover). */}
-            <span title="Install from the hub is not available yet: use Download">
-              <Button variant="outline" leftIcon={<Download size={16} />} disabled>
+            <a href={downloadUrl(pkg.id)} download>
+              <Button variant="outline" leftIcon={<Download size={16} />}>Download</Button>
+            </a>
+            {/* the span carries the tooltip: disabled buttons get no hover */}
+            <span title={pkg.kind === 'built' ? undefined : 'Not built: download it and build it with wcrpackager'}>
+              <Button
+                variant="primary"
+                leftIcon={<Download size={16} />}
+                onClick={onInstall}
+                disabled={pkg.kind !== 'built' || installDisabled}
+                isLoading={installDisabled}
+              >
                 Install
               </Button>
             </span>
-            <a href={downloadUrl(pkg.id)} download>
-              <Button variant="primary" leftIcon={<Download size={16} />}>Download</Button>
-            </a>
           </div>
         </div>
       </div>

@@ -1,6 +1,8 @@
 """Smoke tests: the wrapper must import and expose its API without the
 native library being present (the DLL is only loaded on `init()`)."""
 
+from os.path import isabs
+
 import pytest
 
 
@@ -44,6 +46,7 @@ def test_find_dll_windows_path_keeps_drive(monkeypatch):
     """Windows $PATH uses ';' and drive letters: the drive must survive
     (regression: splitting on ':' gave '/Users/x/bin/libwconr.dll')."""
     import ntpath
+
     from libwconr import dllloader
 
     wanted = r"C:\Users\ethan\AppData\Local\Programs\WinConveyoR\bin\libwconr.dll"
@@ -62,4 +65,4 @@ def test_find_dll_returns_absolute_path(tmp_path, monkeypatch):
     (tmp_path / "libfake2.so").write_bytes(b"")
     monkeypatch.chdir(tmp_path)
     found = find_dll("libfake2.so")
-    assert found is not None and found.startswith("/") and found.endswith("libfake2.so")
+    assert found is not None and isabs(found) and found.endswith("libfake2.so")

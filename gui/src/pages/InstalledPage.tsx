@@ -2,52 +2,35 @@ import { useState } from 'react';
 import { Package as PackageIcon, RefreshCw, Trash2, ShieldCheck } from 'lucide-react';
 import { usePackages } from '../context/PackageContext';
 import { useCli } from '../context/CliContext';
+import type { HashCheck } from '../context/CliContext';
+import type { Package } from '../types';
 import { logActivity } from '../services/activity';
 import Header from '../components/layout/Header';
 import Card from '../components/ui/Card';
 import Badge from '../components/ui/Badge';
 import Button from '../components/ui/Button';
 
-interface CheckResult {
-  match: boolean;
-  expected: string;
-  actual: string;
-}
-
 const InstalledPage: React.FC = () => {
   const { installedPackages, refreshInstalled } = usePackages();
   const { busy, runUninstall, runUpgrade, runCheck } = useCli();
-  const [checkResults, setCheckResults] = useState<Record<string, CheckResult>>({});
+  const [checkResults, setCheckResults] = useState<Record<string, HashCheck>>({});
 
-  const handleUninstall = async (name: string) => {
-    const code = await runUninstall(name);
-    if (code === 0) {
-      logActivity('uninstalled', name);
-      setCheckResults(prev => {
-        const next = { ...prev };
-        delete next[name];
-        return next;
-      });
-      await refreshInstalled();
-    }
+  const handleUninstall = async (pkg: Package) => {
+    if (await runUninstall(pkg.spec) !== 0) return;
+    logActivity('uninstalled', pkg.name, pkg.version);
+    setCheckResults(prev => Object.fromEntries(Object.entries(prev).filter(([spec]) => spec !== pkg.spec)));
+    await refreshInstalled();
   };
 
-  const handleUpgrade = async (name: string) => {
-    const code = await runUpgrade(name);
-    if (code === 0) {
-      logActivity('updated', name);
-      await refreshInstalled();
-    }
+  const handleUpgrade = async (pkg: Package) => {
+    if (await runUpgrade(pkg.name) !== 0) return;
+    logActivity('updated', pkg.name, pkg.availableVersion);
+    await refreshInstalled();
   };
 
-  const handleCheck = async (name: string) => {
-    const result = await runCheck(name);
-    if (result) {
-      setCheckResults(prev => ({
-        ...prev,
-        [name]: { match: result.match === 1, expected: result.expected, actual: result.actual },
-      }));
-    }
+  const handleCheck = async (pkg: Package) => {
+    const result = await runCheck(pkg.spec);
+    if (result) setCheckResults(prev => ({ ...prev, [pkg.spec]: result }));
   };
 
   return (
@@ -71,9 +54,9 @@ const InstalledPage: React.FC = () => {
             </p>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {installedPackages.map(pkg => {
-                const check = checkResults[pkg.name];
+                const check = checkResults[pkg.spec];
                 return (
-                  <Card key={pkg.name} className="flex flex-col">
+                  <Card key={pkg.spec} className="flex flex-col">
                     <div className="p-4 flex items-start space-x-3">
                       <div className="flex-shrink-0 w-10 h-10 bg-wc-accent-soft dark:bg-wc-accent-soft-dark rounded-lg flex items-center justify-center">
                         <PackageIcon size={20} className="text-wc-accent dark:text-wc-accent-bright" />
@@ -92,18 +75,15 @@ const InstalledPage: React.FC = () => {
                         </div>
                         <p className="text-xs text-wc-muted dark:text-wc-muted-dark mt-0.5">
                           v{pkg.version}
+                          {pkg.availableVersion && ` (v${pkg.availableVersion} available)`}
+                          {pkg.isDependency && ' · dependency'}
                         </p>
-                        {pkg.description && (
-                          <p className="text-sm text-wc-muted dark:text-wc-muted-dark mt-2 line-clamp-2">
-                            {pkg.description}
-                          </p>
-                        )}
                         {check && (
                           <div className="mt-2">
-                            <Badge variant={check.match ? 'success' : 'error'} size="sm">
-                              {check.match ? 'Hash OK' : 'Hash mismatch'}
+                            <Badge variant={check.match === 1 ? 'success' : 'error'} size="sm">
+                              {check.match === 1 ? 'Hash OK' : 'Hash mismatch'}
                             </Badge>
-                            {!check.match && (
+                            {check.match !== 1 && (
                               <p className="text-xs text-wc-muted dark:text-wc-muted-dark mt-1 font-mono break-all">
                                 Expected: {check.expected}<br />
                                 Actual: {check.actual}
@@ -113,12 +93,12 @@ const InstalledPage: React.FC = () => {
                         )}
                       </div>
                     </div>
-                    <div className="mt-auto px-4 pb-4 flex justify-end space-x-2">
+                    <div className="mt-auto px-4 pb-4 flex flex-wrap justify-end gap-2">
                       <Button
                         variant="outline"
                         size="sm"
                         leftIcon={<ShieldCheck size={14} />}
-                        onClick={() => handleCheck(pkg.name)}
+                        onClick={() => handleCheck(pkg)}
                         disabled={busy}
                       >
                         Check
@@ -128,7 +108,7 @@ const InstalledPage: React.FC = () => {
                           variant="secondary"
                           size="sm"
                           leftIcon={<RefreshCw size={14} />}
-                          onClick={() => handleUpgrade(pkg.name)}
+                          onClick={() => handleUpgrade(pkg)}
                           disabled={busy}
                         >
                           Upgrade
@@ -138,7 +118,7 @@ const InstalledPage: React.FC = () => {
                         variant="danger"
                         size="sm"
                         leftIcon={<Trash2 size={14} />}
-                        onClick={() => handleUninstall(pkg.name)}
+                        onClick={() => handleUninstall(pkg)}
                         disabled={busy}
                       >
                         Uninstall

@@ -1,9 +1,10 @@
 import json
 import os
-from urllib.request import Request, urlopen
 from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
 
-_DEFAULT_API_URL = "http://localhost:8010/api/v1"
+_DEFAULT_API_URL = "https://91.134.65.7/api/v1"
+_TIMEOUT = 30       # seconds
 _TOKEN_PATH = os.path.expanduser("~/.config/wcr/token")
 
 def _api_url() -> str:
@@ -26,6 +27,26 @@ def _format_error(detail) -> str:
         return "\n".join(parts)
     return str(detail)
 
+def _error_text(error: HTTPError) -> str:
+    """message of the hub, or the text of a proxy that answered in its place"""
+    content = error.read().decode("utf-8", errors="replace").strip()
+    try:
+        return _format_error(json.loads(content)["detail"])
+    except (ValueError, KeyError, TypeError):
+        # an HTML page would not help
+        return content if content and len(content) < 200 and "<" not in content else f"{error.code} {error.reason}"
+
+def _send(req: Request) -> dict:
+    try:
+        with urlopen(req, timeout=_TIMEOUT) as resp:
+            return json.loads(resp.read())
+    except HTTPError as e:
+        raise RuntimeError(_error_text(e)) from e
+    except URLError as e:
+        raise RuntimeError(f"cannot reach the hub ({e.reason})") from e
+    except (OSError, ValueError) as e:
+        raise RuntimeError(f"no usable answer from the hub ({e})") from e
+
 def _post(endpoint: str, body: dict, token: str | None = None) -> dict:
     url = f"{_api_url()}{endpoint}"
     data = json.dumps(body).encode()
@@ -33,15 +54,7 @@ def _post(endpoint: str, body: dict, token: str | None = None) -> dict:
     if token:
         headers["Authorization"] = f"Bearer {token}"
 
-    req = Request(url, data=data, headers=headers, method="POST")
-    try:
-        with urlopen(req) as resp:
-            return json.loads(resp.read())
-    except HTTPError as e:
-        detail = json.loads(e.read()).get("detail", e.reason)
-        raise RuntimeError(_format_error(detail))
-    except URLError as e:
-        raise RuntimeError(f"cannot reach API ({e.reason})")
+    return _send(Request(url, data=data, headers=headers, method="POST"))
 
 def _get(endpoint: str, token: str | None = None) -> dict:
     url = f"{_api_url()}{endpoint}"
@@ -49,24 +62,21 @@ def _get(endpoint: str, token: str | None = None) -> dict:
     if token:
         headers["Authorization"] = f"Bearer {token}"
 
-    req = Request(url, headers=headers, method="GET")
-    try:
-        with urlopen(req) as resp:
-            return json.loads(resp.read())
-    except HTTPError as e:
-        detail = json.loads(e.read()).get("detail", e.reason)
-        raise RuntimeError(_format_error(detail))
-    except URLError as e:
-        raise RuntimeError(f"cannot reach API ({e.reason})")
+    return _send(Request(url, headers=headers, method="GET"))
 
 def save_token(token: str) -> None:
     os.makedirs(os.path.dirname(_TOKEN_PATH), exist_ok=True)
-    with open(_TOKEN_PATH, "w") as f:
+    # readable by its owner only, also when an older version left another mode
+    temporary = f"{_TOKEN_PATH}.tmp"
+    if os.path.exists(temporary):
+        os.remove(temporary)
+    with os.fdopen(os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
         f.write(token)
+    os.replace(temporary, _TOKEN_PATH)
 
 def load_token() -> str | None:
     try:
-        with open(_TOKEN_PATH, "r") as f:
+        with open(_TOKEN_PATH) as f:
             return f.read().strip()
     except FileNotFoundError:
         return None

@@ -1,18 +1,20 @@
-from typing import Generic, List, Optional, Type, TypeVar
+from typing import Generic, TypeVar
+
 from sqlalchemy.orm import Session
+
 from api.db.base import Base
 
 T = TypeVar("T", bound=Base)
 
 class Repository(Generic[T]):
-    def __init__(self, db: Session, model: Type[T]):
+    def __init__(self, db: Session, model: type[T]):
         self.db = db
         self.model = model
 
-    def get(self, obj_id: int) -> Optional[T]:
+    def get(self, obj_id: int) -> T | None:
         return self.db.get(self.model, obj_id)
 
-    def list(self, skip: int = 0, limit: int = 100) -> List[T]:
+    def list(self, skip: int = 0, limit: int = 100) -> list[T]:
         return self.db.query(self.model).offset(skip).limit(limit).all()
 
     def create(self, obj_in: dict) -> T:

@@ -1,68 +1,36 @@
-from libwconr import *
+from .state import open_state
+
+PREFIX = "[update] "
+
+def _sync(state, output) -> bool:
+    """False when no source could be reached."""
+    reached = False
+
+    for src in state.get_sources():
+        output.write(f"{PREFIX}syncing from {src['url']}...\n")
+        if (state.sync_package_list(src["proto"], src["url"]) == 0):
+            reached = True
+        else:
+            output.write(f"{PREFIX}sync failed for {src['url']}.\n")
+    return (reached)
 
 def update_packages(output):
-    state = WCRState.load("~/.config/wcr/config")
-    if (not state):
-        output.write("[update] no WCR state found, skipping.\n")
-        return
+    """Refreshes the package lists, then upgrades the most recent version of each package."""
+    with open_state(output, PREFIX) as state:
+        if (not state):
+            output.write(f"{PREFIX}no WCR state found, skipping.\n")
+            return
+        if (not state.get_sources()):
+            output.write(f"{PREFIX}no sources configured.\n")
+            return
+        if (not _sync(state, output)):
+            output.write(f"{PREFIX}all sources failed.\n")
+            return
 
-    sources = state.get_sources()
-    if (not sources):
-        output.write(f"[update] no sources configured.\n")
-        state.close()
-        return
-
-    failed = 0
-    for src in sources:
-        output.write(f"[update] syncing from {src['url']}...\n")
-        rc = state.sync_package_list(src['proto'], src['url'])
-        if (rc != 0):
-            output.write(f"[update] sync failed for {src['url']} (rc={rc}).\n")
-            failed += 1
-
-    if (failed == len(sources)):
-        output.write(f"[update] all sources failed.\n")
-        state.close()
-        return
-
-    packages = state.list_installed()
-    if (not packages):
-        output.write("[update] No packages installed.\n")
-        state.close()
-        return
-
-    upgraded = 0
-    failed = 0
-    up_to_date = 0
-
-    for pkg in packages:
-        meta = None
-        src_used = None
-        for src in sources:
-            meta = state.get_package_metadata(src['proto'], src['url'], pkg['name'])
-            if (meta):
-                src_used = src
-                break
-
-        if (not meta):
-            output.write(f"[update] cannot fetch metadata for '{pkg['name']}'.\n")
-            failed += 1
-            continue
-
-        if (meta['version'] == pkg['version']):
-            output.write(f"  {pkg['name']} {pkg['version']} is up to date.\n")
-            up_to_date += 1
-            continue
-
-        output.write(f"  {pkg['name']} {pkg['version']} -> {meta['version']}\n")
-        rc = state.install_package(src_used['proto'], src_used['url'], pkg['name'])
-        if (rc == 0):
-            upgraded += 1
-        else:
-            output.write(f"[update] failed to upgrade '{pkg['name']}'.\n")
-            failed += 1
-
-    output.write(f"\n{upgraded} upgraded, {up_to_date} up to date, {failed} failed.\n")
-
-    state.close()
-    output.write("[update] check complete.\n")
+        results = {"upgraded": 0, "up to date": 0, "not found": 0, "failed": 0}
+        for pkg in state.latest_installed():
+            result = state.upgrade_package(
+                pkg, lambda version, pkg=pkg: output.write(f"{PREFIX}{pkg['name']} {pkg['version']} -> {version}\n"))
+            output.write(f"{PREFIX}{pkg['name']}: {result}.\n")
+            results[result] += 1
+        output.write(f"{PREFIX}{', '.join(f'{count} {result}' for result, count in results.items())}.\n")

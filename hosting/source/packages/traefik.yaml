@@ -1,0 +1,21 @@
+name: traefik
+description: "HTTP reverse proxy and load balancer"
+homepage: https://traefik.io/
+license: "MIT"
+
+layout: bin
+commands:
+  - traefik
+
+# arguments of the smoke test, [--version] by default
+test:
+  traefik: [version]
+
+urls:
+  windows: https://github.com/traefik/traefik/releases/download/v{version}/traefik_v{version}_windows_amd64.zip
+  linux: https://github.com/traefik/traefik/releases/download/v{version}/traefik_v{version}_linux_amd64.tar.gz
+
+versions:
+  "3.8.3":
+    windows: "2f364fbc860e38cecf189fae82c4fb52ba324330490241816267e93226a81d82"
+    linux: "363fd1d499dd6a17b9acab8650a254f9d3581f115c0d46c8f6ad21fc98743cd1"

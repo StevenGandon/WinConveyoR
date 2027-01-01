@@ -8,4 +8,13 @@ def get_permissions_name(session):
     return (permissions_name)
 
 def list_sessions_command(cli):
-    print('\n'.join(map(lambda x: hex(x).split('0x')[-1] + " - " + ';'.join(get_permissions_name(cli.client.sessions[x])), cli.client.sessions.keys())))
+    rows = [
+        (
+            f"{session_id:x}",
+            ", ".join(get_permissions_name(session)),
+            "active" if session_id == cli.active_session else "",
+        )
+        for session_id, session in cli.client.sessions.items()
+    ]
+
+    print(cli.style.table(("SESSION", "RIGHTS", ""), rows) if rows else "no session.")

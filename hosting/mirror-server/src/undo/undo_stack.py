@@ -1,8 +1,9 @@
-from .undo_action import UndoAction
-
 from warnings import warn
 
-class UndoStack(object):
+from .undo_action import UndoAction
+
+
+class UndoStack:
     def __init__(self):
         self.undo_stack = []
         self.redo_stack = []
@@ -34,11 +35,11 @@ class UndoStack(object):
 
     def undo(self):
         if self.registering_action is not None:
-            warn("can't undo while registering an action.", UserWarning)
+            warn("can't undo while registering an action.", UserWarning, stacklevel=2)
             return
 
         if not len(self.undo_stack):
-            warn("nothing to undo.", UserWarning)
+            warn("nothing to undo.", UserWarning, stacklevel=2)
             return
 
         action = self.undo_stack.pop()
@@ -49,33 +50,33 @@ class UndoStack(object):
 
     def get_lastest_undo(self):
         if self.registering_action is not None:
-            warn("can't get get_lastest while registering an action.", UserWarning)
+            warn("can't get get_lastest while registering an action.", UserWarning, stacklevel=2)
             return
 
         if not len(self.undo_stack):
-            warn("nothing to get.", UserWarning)
+            warn("nothing to get.", UserWarning, stacklevel=2)
             return
 
         return self.undo_stack[-1]
 
     def get_lastest_redo(self):
         if self.registering_action is not None:
-            warn("can't get get_lastest while registering an action.", UserWarning)
+            warn("can't get get_lastest while registering an action.", UserWarning, stacklevel=2)
             return
 
         if not len(self.redo_stack):
-            warn("nothing to get.", UserWarning)
+            warn("nothing to get.", UserWarning, stacklevel=2)
             return
 
         return self.redo_stack[-1]
 
     def redo(self):
         if self.registering_action is not None:
-            warn("can't redo while registering an action.", UserWarning)
+            warn("can't redo while registering an action.", UserWarning, stacklevel=2)
             return
 
         if not len(self.redo_stack):
-            warn("nothing to redo.", UserWarning)
+            warn("nothing to redo.", UserWarning, stacklevel=2)
             return
 
         action = self.redo_stack.pop()

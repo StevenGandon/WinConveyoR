@@ -1,8 +1,8 @@
-# Documentation wcmgr - WinConveyoR Manager CLI
+# Documentation wcrmgr - WinConveyoR Manager CLI
 
 ## Vue d'ensemble
 
-`wcmgr` est l'outil en ligne de commande pour gérer un serveur miroir WinConveyoR. Il permet de se connecter au serveur, gérer les packages et effectuer des opérations administratives.
+`wcrmgr` est l'outil en ligne de commande pour gérer un serveur miroir WinConveyoR. Il permet de se connecter au serveur, gérer les packages et effectuer des opérations administratives.
 
 ## Installation
 
@@ -10,7 +10,7 @@ Le client est disponible dans le container `custom-server` :
 
 ```bash
 # Depuis l'intérieur du container
-wcmgr
+wcrmgr localhost
 ```
 
 ## Architecture
@@ -76,15 +76,14 @@ Ferme une session active.
 
 **Syntaxe** :
 ```
-disconnect <session_id>
+disconnect
 ```
 
-**Arguments** :
-- `session_id` (obligatoire) : ID numérique de la session à fermer
+**Arguments** : aucun. L'identifiant de la session active est ajouté automatiquement.
 
 **Exemple** :
 ```
-[a1b2c3]>>> disconnect 12345
+[a1b2c3]>>> disconnect
 ```
 
 **Comportement** :
@@ -111,13 +110,13 @@ list_sessions
 **Exemple** :
 ```
 >>> list_sessions
-a1b2c3
-d4e5f6
-g7h8i9
+SESSION  RIGHTS
+a1b2c3   Admin, User  active
+d4e5f6   User
 ```
 
 **Sortie** :
-Liste des IDs de session en hexadécimal, un par ligne.
+Un tableau : ID de session en hexadécimal, droits, et la session active.
 
 **Note** : N'affiche que les sessions locales, pas celles du serveur
 
@@ -157,20 +156,23 @@ Liste tous les packages disponibles dans le dépôt.
 
 **Syntaxe** :
 ```
-list_packages <session_id>
+list_packages
 ```
 
-**Arguments** :
-- `session_id` (obligatoire) : ID numérique de la session
+**Arguments** : aucun. L'identifiant de la session active est ajouté automatiquement.
 
 **Exemple** :
 ```
-[a1b2c3]>>> list_packages 12345
-['gcc', 'python', 'nodejs', 'docker']
+[a1b2c3]>>> list_packages
+gcc
+python
+nodejs
+
+3 packages.
 ```
 
 **Sortie** :
-Liste Python des noms de packages disponibles.
+Les noms des packages disponibles, un par ligne.
 
 **Note** : Commande protégée - nécessite une session valide
 
@@ -182,16 +184,15 @@ Sauvegarde toutes les modifications dans le système de fichiers.
 
 **Syntaxe** :
 ```
-write <session_id>
+write
 ```
 
-**Arguments** :
-- `session_id` (obligatoire) : ID numérique de la session
+**Arguments** : aucun. L'identifiant de la session active est ajouté automatiquement.
 
 **Exemple** :
 ```
-[a1b2c3]>>> write 12345
-3 PACKAGE INSTANCE IN 2 PACKAGE WRITTEN
+[a1b2c3]>>> write
+✓ ok, 3 builds of 2 packages written
 ```
 
 **Sortie** :
@@ -233,6 +234,28 @@ quit
 
 ---
 
+### Autres commandes
+
+| Commande | Effet |
+|---|---|
+| `help` | Liste les commandes et leurs arguments |
+| `user <clé d'accès>` | Ouvre une session avec les droits d'un client |
+| `get_hash` | Somme de contrôle de la liste des paquets |
+| `get_listing` | Tableau des paquets : dernière version et somme de contrôle |
+| `get_pkg_listing <paquet>` | Variantes d'un paquet, avec leur identifiant |
+| `get_pkg_metadata <paquet> <identifiant>` | Description d'une variante |
+| `new_pkg <paquet>` | Crée un paquet sans variante |
+| `add_pkg <description.json> <archive>` | Ajoute une variante |
+| `remove_pkg <paquet> <identifiant>` | Retire une variante |
+| `purge_pkg <paquet>` | Retire un paquet et toutes ses variantes |
+| `undo`, `redo` | Annule ou rétablit la dernière modification |
+| `list_backups` | Liste les sauvegardes |
+| `restore_backup <nom>` | Restaure une sauvegarde |
+
+Guide pas à pas (en anglais) : [Host a mirror](user/host-a-mirror.md).
+
+---
+
 ## Fonctionnalités Avancées
 
 ### Historique des Commandes
@@ -247,13 +270,12 @@ L'interface conserve un historique des commandes saisies :
 
 - **Flèche Gauche / Flèche Droite** : Déplacer le curseur
 - **Backspace / Delete** : Supprimer des caractères
-- **Home** : Début de ligne
-- **End** : Fin de ligne
+- **Tab** : Compléter le nom de la commande
 
 ### Prompts
 
 - **Base** : `>>> ` - Mode sans session
-- **Session** : `[<session_id>]>>> ` - Mode avec session active
+- **Session** : `[<session_id>]>>> ` - Mode avec session active (les 8 premiers caractères de l'ID)
 
 ### Middlewares
 
@@ -261,6 +283,7 @@ Toutes les commandes réseau passent par des middlewares de validation :
 
 1. **check_response** : Vérifie que la réponse est du JSON valide
 2. **check_status** : Vérifie le code de statut (0 = succès, 1 = erreur)
+3. **check_refused** : Repère un refus dans la réponse des commandes qui renvoient du texte brut
 
 En cas d'échec, un message d'erreur descriptif est affiché.
 
@@ -269,64 +292,62 @@ En cas d'échec, un message d'erreur descriptif est affiché.
 ### Erreurs de Connexion
 
 ```
-failed to connect to server. (Connection refused)
+✗ failed to connect to server. (Connection refused)
 ```
 Le serveur n'est pas accessible ou n'écoute pas sur le port.
 
 ### Erreurs d'Authentification
 
 ```
-command failed: invalid_password
+✗ command failed: invalid password
 ```
 Le mot de passe fourni est incorrect.
 
 ### Erreurs de Session
 
 ```
-command need to be executed in a session.
+✗ this command needs a session: use connect or user first.
 ```
 La commande nécessite d'être dans une session active.
 
 ```
-command failed: invalid_session_id
+✗ command failed: invalid session id
 ```
 L'ID de session n'existe pas sur le serveur.
 
 ```
-command failed: unauthorized_session
+✗ command failed: unauthorized session
 ```
 La session appartient à un autre client.
 
 ### Erreurs de Commande
 
 ```
-command not found 'xyz'.
+✗ command not found 'xyz', type help for the list.
 ```
 La commande saisie n'existe pas.
 
 ```
-not enough arguments, mandatory arguments are: ('password',)
+✗ usage: connect <password>
 ```
-Des arguments obligatoires sont manquants.
+Il manque des arguments, ou il y en a trop.
+
+## Options de lancement
 
 ```
-too much arguments argument list is: ('password',)
+wcrmgr [--port=N] [--key=public.pem] [--secure] <hôte>
 ```
-Trop d'arguments ont été fournis.
 
-## Variables d'Environnement
-
-Le client se connecte par défaut à :
-- **Host** : 127.0.0.1
-- **Port** : 1674
-
-Ces valeurs sont codées en dur dans `ClientSocket`.
+- **hôte** (obligatoire) : adresse du serveur, par exemple `localhost`
+- **--port** : port du serveur, `1674` par défaut
+- **--key** : fichier de la clé publique du serveur
+- **--secure** : chiffre aussi les réponses du serveur
 
 ## Exemple de Session Complète
 
 ```bash
 # Démarrage du client
-$ wcmgr
+$ wcrmgr localhost
 
 ******************************
 *                            *
@@ -335,17 +356,23 @@ $ wcmgr
 ******************************
 
 >>> connect mypassword
-[a1b2c3]>>> list_packages 171234567
-['gcc', 'python', 'nodejs']
+✓ ok, session opened as administrator
+[a1b2c3]>>> list_packages
+gcc
+python
+nodejs
 
-[a1b2c3]>>> write 171234567
-3 PACKAGE INSTANCE IN 3 PACKAGE WRITTEN
+3 packages.
+
+[a1b2c3]>>> write
+✓ ok, 3 builds of 3 packages written
 
 [a1b2c3]>>> list_sessions
-a1b2c3
+SESSION  RIGHTS
+a1b2c3   Admin, User  active
 
-[a1b2c3]>>> switch_session
->>> disconnect 171234567
+[a1b2c3]>>> disconnect
+✓ ok, session closed
 
 >>> quit
 ```
@@ -383,7 +410,7 @@ Utilisez les alternatives Windows : Flèche Haut = Ctrl+P, Flèche Bas = Ctrl+N
 
 ### "Lost connection to the server"
 
-Le serveur a fermé la connexion. Redémarrez wcmgr et reconnectez-vous.
+Le serveur a fermé la connexion. Redémarrez wcrmgr et reconnectez-vous.
 
 ### Les commandes protégées ne fonctionnent pas
 

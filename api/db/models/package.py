@@ -1,4 +1,5 @@
-from sqlalchemy import Column, DateTime, ForeignKey, Integer, String, Text, JSON, func
+from sqlalchemy import JSON, Column, DateTime, ForeignKey, Integer, String, Text, func
+
 from api.db.base import Base
 
 # A shared package = an archive (package.zip / .tar.gz) + a config descriptor:

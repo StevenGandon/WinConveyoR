@@ -1,5 +1,5 @@
-import React, { createContext, useContext, useState, useEffect } from "react";
-import { getMe, UserOut } from "../services/api";
+import React, { createContext, useCallback, useContext, useState, useEffect } from "react";
+import { getMe, HubError, UserOut } from "../services/api";
 
 interface AuthContextType {
   token: string | null;
@@ -16,19 +16,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [user, setUser] = useState<UserOut | null>(null);
   const [isLoading, setIsLoading] = useState(!!localStorage.getItem("wcr_token"));
 
-  const setToken = (t: string | null) => {
+  const setToken = useCallback((t: string | null) => {
     setTokenState(t);
     if (t) {
       localStorage.setItem("wcr_token", t);
     } else {
       localStorage.removeItem("wcr_token");
     }
-  };
+  }, []);
 
-  const logout = () => {
+  const logout = useCallback(() => {
     setToken(null);
     setUser(null);
-  };
+  }, [setToken]);
 
   useEffect(() => {
     if (!token) {
@@ -48,10 +48,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const timer = setTimeout(() => controller.abort(), 5000);
     getMe(token, controller.signal)
       .then(setUser)
-      .catch(() => logout())
+      // without the hub the account is kept: only a token it refuses is forgotten
+      .catch((error) => { if (error instanceof HubError && [401, 403, 404].includes(error.status)) logout(); })
       .finally(() => { clearTimeout(timer); setIsLoading(false); });
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [token]);
+  }, [token, logout]);
 
   return (
     <AuthContext.Provider value={{ token, user, isLoading, setToken, logout }}>

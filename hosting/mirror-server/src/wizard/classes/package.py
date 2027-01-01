@@ -1,7 +1,8 @@
 from .section import WizardSection
 from .strndx import WizardStrndx
 
-class PackageWizard(object):
+
+class PackageWizard:
     FLAGS_DEFAULT = 0x00
     FLAGS_ALIGNMENT_8 = (1 << 0)
     FLAGS_ALIGNMENT_16 = (1 << 1)
@@ -52,7 +53,7 @@ class PackageWizard(object):
     def _align_fp(alignment, fp):
         if (alignment <= 1):
             return
-        
+
         cur_addr = fp.tell()
         aligned_addr = PackageWizard._align(cur_addr, alignment)
 
@@ -69,7 +70,7 @@ class PackageWizard(object):
                 size = self._align(size, alignment)
             size += item.get_size()
         return (size - offset)
-    
+
     def get_endianness(self):
         return (self._byte_order)
 
@@ -113,12 +114,13 @@ class PackageWizard(object):
         file_header = bytearray()
         section_header = bytearray()
 
-        int_to_bytes = lambda number, size: int.to_bytes(number, size, byteorder=self._byte_order)
+        def int_to_bytes(number, size):
+            return (int.to_bytes(number, size, byteorder=self._byte_order))
 
         alignment = self._get_alignment()
 
         _file_header_size = (
-            len(self._magic) + 
+            len(self._magic) +
             self._endianness_size +
             self._version_size +
             self._flags_size +

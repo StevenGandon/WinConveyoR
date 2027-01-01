@@ -1,6 +1,7 @@
+from json import dumps, loads
+
 from .message import Message
 
-from json import loads, dumps
 
 class JSONMessage(Message):
     def __init__(self, content):
@@ -20,6 +21,6 @@ class JSONMessage(Message):
         try:
             content = loads(message.content)
         except Exception:
-            raise ValueError("can't parse client message as json.")
+            raise ValueError("can't parse client message as json.") from None
 
         return (JSONMessage(content))

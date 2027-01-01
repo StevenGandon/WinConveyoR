@@ -1,0 +1,23 @@
+name: krew
+description: "Plugin manager for kubectl"
+homepage: https://github.com/kubernetes-sigs/krew
+license: "Apache-2.0"
+
+layout: bin
+commands:
+  krew:
+    windows: "krew-windows_amd64.exe"
+    linux: "krew-linux_amd64"
+
+# arguments of the smoke test, [--version] by default
+test:
+  krew: [version]
+
+urls:
+  windows: https://github.com/kubernetes-sigs/krew/releases/download/v{version}/krew-windows_amd64.tar.gz
+  linux: https://github.com/kubernetes-sigs/krew/releases/download/v{version}/krew-linux_amd64.tar.gz
+
+versions:
+  "0.5.0":
+    windows: "1fbbb665b61d8a42246818eca47b160f1eab20fe9a3673974d1f28a73bcaddf7"
+    linux: "5d5a221fffdf331d1c5c68d9917530ecd102e0def5b5a6d62eeed1c404efb28a"

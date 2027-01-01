@@ -1,0 +1,20 @@
+name: dagger
+description: "A portable devkit for CI/CD pipelines"
+homepage: https://dagger.io/
+license: "Apache-2.0"
+
+layout: bin
+commands:
+  - dagger
+
+# arguments of the smoke test, [--version] by default
+test:
+  dagger: [version]
+
+# The Windows version is left out: "dagger version" does not end within five minutes in the tests
+urls:
+  linux: https://github.com/dagger/dagger/releases/download/v{version}/dagger_v{version}_linux_amd64.tar.gz
+
+versions:
+  "1.0.1":
+    linux: "786a1e168683b44cbd98f7a1a53f22d5ee8883cdcfcf0bf99b62af702d80349f"

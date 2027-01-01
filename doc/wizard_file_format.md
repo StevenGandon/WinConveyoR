@@ -1,128 +1,108 @@
-# .WIZARD — Format de fichier binaire
+# `.WIZARD` file format
 
----
+A `.WIZARD` file is a compiled [procedure](config_documentation.md). The packager writes it
+(`hosting/mirror-server/src/wizard`) and `libwconr` runs it (`lib/libwconr/src/pars_wizard.c`,
+`vm*.c`, `wizard_*.c`).
 
-## File Header
+```text
+file header        27 bytes
+section header     16 bytes + 28 bytes for each section
+sections           code of each job
+string table       every text, stored once
+```
 
-| Champ | Taille | Valeur / Encodage | Description |
-|---|---|---|---|
-| `magic` | 4 | `0x42 0xa4 0x09 0x67` | Magic number identifiant le fichier |
-| `endianness` | 1 | `0` = big / `1` = little | Ordre des octets utilisé dans tout le fichier |
-| `version` | 2 | hi = major, lo = minor | Octet haut = version majeure, octet bas = version mineure |
-| `flags` | 4 | bitmask | bit 0 = align 8 \| bit 1 = align 16 (mutuellement exclusifs) |
-| `section_header_off` | 8 | adresse absolue | Offset vers le section header depuis le début du fichier |
-| `strndx_off` | 8 | adresse absolue | Offset vers la string table depuis le début du fichier |
+Integers are unsigned and big-endian. Before each section and before the string table, the
+writer adds `0xCD` bytes up to the alignment given by the flags (8 by default).
 
----
-> **Alignement**
----
+## File header
 
-## Section Header
+| Field | Bytes | Value |
+|-------|-------|-------|
+| `magic` | 4 | `42 a4 09 67` |
+| `endianness` | 1 | `0` big, `1` little. `libwconr` reads big-endian files only. |
+| `version` | 2 | High byte: major. Low byte: minor. Now `0.1`. |
+| `flags` | 4 | Bit 0: align on 8 bytes. Bit 1: align on 16 bytes. Never both. |
+| `section_header_off` | 8 | Position of the section header in the file |
+| `strndx_off` | 8 | Position of the string table in the file |
 
-| Champ | Taille | Valeur / Encodage | Description |
-|---|---|---|---|
-| `header_size` | 8 | entier | Taille totale du section header |
-| `section_count` | 8 | entier | Nombre de sections dans le fichier |
+The version selects the instruction set in `instructions_v0.xml`.
 
-### Entry × section_count — 28 octets chacune
+## Section header
 
-| Champ | Taille | Valeur / Encodage | Description |
-|---|---|---|---|
-| `name_ref` | 4 | offset strndx | Référence vers le nom de la section dans la string table |
-| `type` | 4 | enum `0x00`–`0x05` | Type de la section (voir [Types & Flags](#types--flags)) |
-| `flags` | 4 | bitmask | Plateforme cible : bit 0 = windows, bit 1 = posix |
-| `size` | 8 | entier | Taille en octets du contenu de la section |
-| `offset` | 8 | adresse absolue | Offset vers le contenu de la section depuis le début du fichier |
+| Field | Bytes | Value |
+|-------|-------|-------|
+| `header_size` | 8 | Size of the section header |
+| `section_count` | 8 | Number of sections, at most 1000 |
 
----
-> **Alignement**
----
+Then, for each section:
 
-## Sections × N
+| Field | Bytes | Value |
+|-------|-------|-------|
+| `name_ref` | 4 | Name, as a position in the string table |
+| `type` | 4 | See below |
+| `flags` | 4 | See below |
+| `size` | 8 | Size of the content |
+| `offset` | 8 | Position of the content in the file |
 
-### Section — metadata (type `0x05`)
+| Type | Section | Content |
+|------|---------|---------|
+| `0x00` | generic | Not used |
+| `0x01` | install | Instructions |
+| `0x02` | uninstall | Instructions |
+| `0x03` | purge | Instructions |
+| `0x04` | build | Instructions, never run |
+| `0x05` | metadata | One zero byte. The metadata are in the `infos_...` file. |
+| `0x06` | options | `option` instructions |
 
-| Champ | Taille | Valeur / Encodage | Description |
-|---|---|---|---|
-| `données` | variable | — | Métadonnées du paquet (nom, version, description, dépendances, architecture, machine) |
+| Flag | System |
+|------|--------|
+| `0x00` | Any |
+| bit 0 | Windows |
+| bit 1 | POSIX |
+| bit 2 | Linux |
+| bit 3 | macOS |
 
-### Section — build (type `0x04`)
+For a job, the client runs one section only: the first that exists among its own system, POSIX
+(Linux and macOS), then any.
 
-| Champ | Taille | Valeur / Encodage | Description |
-|---|---|---|---|
-| `instructions` | variable | séquence | Script de compilation, exécuté avant installation |
+## Instructions
 
-### Section — install (type `0x01`)
+Each instruction is an opcode on 2 bytes, followed by its arguments:
 
-| Champ | Taille | Valeur / Encodage | Description |
-|---|---|---|---|
-| `instructions` | variable | séquence | Script d'installation des fichiers du paquet |
+| Argument | Bytes | Encoding |
+|----------|-------|----------|
+| `u8`, `u16`, `u32`, `u64` | 1, 2, 4, 8 | The integer |
+| `str` | 4 | Position in the string table |
+| `type[]` | 4 + n × size | Number of items, then the items |
 
-### Section — uninstall (type `0x02`)
+| Opcode | Name | Arguments |
+|--------|------|-----------|
+| 0 | `noop` | |
+| 1 | `mkdir` | `path` |
+| 2 | `copy` | `from`, `to` |
+| 3 | `run` | `tool`, `args` (`str[]`) |
+| 4 | `chmod` | `path`, `mode` (`u16`) |
+| 5 | `remove` | `path` |
+| 6 | `remove_tree` | `path` |
+| 7 | `copy_tree` | `from`, `to` |
+| 8 | `rmdir` | `path` |
+| 9 | `move` | `from`, `to` |
+| 10 | `move_tree` | `from`, `to` |
+| 11 | `chown` | `path`, `user` |
+| 12 | `chmod_str` | `path`, `mode` |
+| 13 | `option` | `name`, `type`, `prompt`, `default` |
+| 14 | `env` | `name`, `value` |
+| 15 | `path_add` | `path` |
+| 16 | `registry` | `key`, `name`, `type`, `value` |
+| 17 | `shortcut` | `name`, `target`, `args`, `icon`, `location` |
+| 18 | `service` | `name`, `command`, `description` |
+| 19 | `watch` | `path`, `command` |
 
-| Champ | Taille | Valeur / Encodage | Description |
-|---|---|---|---|
-| `instructions` | variable | séquence | Script de suppression des fichiers installés |
+Arguments are `str` unless noted. This table comes from `assets/wizard/instructions_v0.xml`, which
+both the packager and the library read. To add an instruction, see
+[Package format](dev/package-format.md#add-an-instruction).
 
-### Section — purge (type `0x03`)
+## String table
 
-| Champ | Taille | Valeur / Encodage | Description |
-|---|---|---|---|
-| `instructions` | variable | séquence | Script de suppression complète, y compris les données utilisateur |
-
-### Instruction — répétée dans chaque section de code
-
-| Champ | Taille | Valeur / Encodage | Description |
-|---|---|---|---|
-| `opcode` | 2 | entier | Code de l'opération (défini dans `typedef_x64.xml` / `instructions_v0.xml`) |
-| arg scalaire | N (fixe) | entier | Taille fixe définie par le typedef associé à l'opcode |
-| arg string | 4 | offset strndx | Référence vers une chaîne dans la string table |
-| arg tableau | 4 + N×M | count + items | Nombre d'éléments (4 octets) suivi des éléments de taille M chacun |
-
----
-> **Alignement**
----
-
-## String Table
-
-Adressée par `strndx_off`. Entrée répétée pour chaque chaîne unique, référencée par offset depuis le début de la table.
-
-| Champ | Taille | Valeur / Encodage | Description |
-|---|---|---|---|
-| `len` | 4 | entier | Longueur en octets de la chaîne suivante |
-| `string bytes` | len | variable | Contenu brut de la chaîne (noms de sections, valeurs d'arguments) |
-
----
-
-## Types & Flags
-
-### Section types
-
-| Constante | Valeur | Description |
-|---|---|---|
-| `TYPE_GENERIC_SECTION` | `0x00` | Section générique |
-| `TYPE_SECTION_INSTALL` | `0x01` | Script d'installation |
-| `TYPE_SECTION_UNINSTALL` | `0x02` | Script de désinstallation |
-| `TYPE_SECTION_PURGE` | `0x03` | Suppression complète |
-| `TYPE_SECTION_BUILD` | `0x04` | Script de compilation |
-| `TYPE_SECTION_METADATA` | `0x05` | Métadonnées du paquet |
-
-### Section flags
-
-| Constante | Bit | Description |
-|---|---|---|
-| `FLAGS_DEFAULT` | — | Aucune plateforme spécifique (`0x00`) |
-| `FLAGS_WINDOWS` | bit 0 | Section destinée à Windows |
-| `FLAGS_POSIX` | bit 1 | Section destinée à POSIX / Linux / macOS |
-
----
-
-## Arguments d'instruction
-
-| Type | Classe Python | Taille | Description |
-|---|---|---|---|
-| Scalaire | `WizardArgument` | N (fixe) | Entier de taille fixe définie par le typedef. Encodé selon l'endianness du fichier. |
-| String ref | `WizardArgument` (str) | 4 | Offset dans la string table. La chaîne est enregistrée par `add_strndx()` lors de la sérialisation. |
-| Tableau | `WizardArgumentArray` | 4 + N×M | count (4 octets) suivi de N éléments de taille M. Les éléments peuvent être des scalaires ou des string refs. |
-
-> `_ARR_COUNT_SIZE = 4` — `get_size()` d'un tableau = `4 + nb_items × taille_item`
+For each text: its length on 4 bytes, then its UTF-8 bytes, without a final zero. A reference is
+the position of the length, counted from the start of the table.

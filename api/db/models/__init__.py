@@ -1,2 +1,2 @@
-from .user import User
 from .package import Package
+from .user import User

@@ -1,20 +1,16 @@
 #include "pkg_parsing.h"
 #include "pkg_specifier.h"
+#include "pkg_variant.h"
 #include "wcr_event_internal.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#ifdef _WIN32
-    #define strcasecmp _stricmp
-#else
-    #include <strings.h>
-#endif
 #include <cJSON.h>
 
 int find_package_in_list(const char *pkgs_list_path, const char *package_name,
-                          char **out_register_path, char **out_checksum,
-                          char **out_version)
+                         char **out_register_path, char **out_checksum,
+                         char **out_version)
 {
     FILE *fp;
     char line[1024];
@@ -46,12 +42,14 @@ int find_package_in_list(const char *pkgs_list_path, const char *package_name,
         char *p = line + name_len + 1;
         char *version = p;
         char *comma1 = strchr(version, ',');
-        if (!comma1) continue;
+        if (!comma1)
+            continue;
         *comma1 = '\0';
 
         char *register_path = comma1 + 1;
         char *comma2 = strchr(register_path, ',');
-        if (!comma2) continue;
+        if (!comma2)
+            continue;
         *comma2 = '\0';
 
         char *checksum = comma2 + 1;
@@ -62,69 +60,29 @@ int find_package_in_list(const char *pkgs_list_path, const char *package_name,
             *out_version = strdup(version);
 
         wcr_emit(NULL, WCR_EVENT_DEBUG, "[DEBUG] find_package_in_list: %s version=%s register=%s checksum=%s",
-               package_name, version, *out_register_path, *out_checksum);
+                 package_name, version, *out_register_path, *out_checksum);
 
-        fclose(fp);
+        (void)fclose(fp);
 
         if (!*out_register_path || !*out_checksum) {
-            if (*out_register_path) free(*out_register_path);
-            if (*out_checksum) free(*out_checksum);
+            if (*out_register_path)
+                free(*out_register_path);
+            if (*out_checksum)
+                free(*out_checksum);
             *out_register_path = NULL;
             *out_checksum = NULL;
-            if (out_version) { free(*out_version); *out_version = NULL; }
+            if (out_version) {
+                free(*out_version);
+                *out_version = NULL;
+            }
             return -1;
         }
 
         return 0;
     }
 
-    fclose(fp);
+    (void)fclose(fp);
     wcr_emit(NULL, WCR_EVENT_ERROR, "[ERROR] find_package_in_list: package '%s' not found in %s", package_name, pkgs_list_path);
-    return -1;
-}
-
-int parse_first_location(const char *register_content, char **out_location)
-{
-    const char *p = register_content;
-    const char *key = "Location:";
-    size_t key_len = strlen(key);
-
-    *out_location = NULL;
-
-    while (*p) {
-        const char *line_end = strchr(p, '\n');
-        size_t line_len = line_end ? (size_t)(line_end - p) : strlen(p);
-
-        if (line_len >= key_len && strncmp(p, key, key_len) == 0) {
-            const char *value = p + key_len;
-            const char *value_end = p + line_len;
-
-            while (value < value_end && (*value == ' ' || *value == '\t')) value++;
-            while (value_end > value && (*(value_end - 1) == ' ' || *(value_end - 1) == '\t' || *(value_end - 1) == '\r')) value_end--;
-
-            size_t value_len = (size_t)(value_end - value);
-            if (value_len == 0) {
-                wcr_emit(NULL, WCR_EVENT_ERROR, "[ERROR] parse_first_location: empty Location value");
-                return -1;
-            }
-
-            *out_location = malloc(value_len + 1);
-            if (!*out_location) {
-                wcr_emit(NULL, WCR_EVENT_ERROR, "[ERROR] parse_first_location: malloc failed");
-                return -1;
-            }
-            memcpy(*out_location, value, value_len);
-            (*out_location)[value_len] = '\0';
-
-            wcr_emit(NULL, WCR_EVENT_DEBUG, "[DEBUG] parse_first_location: found Location=%s", *out_location);
-            return 0;
-        }
-
-        if (!line_end) break;
-        p = line_end + 1;
-    }
-
-    wcr_emit(NULL, WCR_EVENT_ERROR, "[ERROR] parse_first_location: no Location field found in register");
     return -1;
 }
 
@@ -177,7 +135,8 @@ int json_parse_metadata(const char *json, struct wcr_pkg_metadata_s *out)
             out->depends = calloc(out->depends_count, sizeof(char *));
             if (out->depends) {
                 i = 0;
-                cJSON_ArrayForEach(elem, deps) {
+                cJSON_ArrayForEach(elem, deps)
+                {
                     if (cJSON_IsString(elem) && elem->valuestring)
                         out->depends[i] = strdup(elem->valuestring);
                     i++;
@@ -264,7 +223,8 @@ int json_extract_string_array(const char *json, const char *key,
     }
 
     i = 0;
-    cJSON_ArrayForEach(elem, item) {
+    cJSON_ArrayForEach(elem, item)
+    {
         if (!cJSON_IsString(elem) || !elem->valuestring) {
             free_string_array(values, i);
             cJSON_Delete(root);
@@ -300,13 +260,16 @@ static char *extract_register_field(const char *block_start, const char *block_e
             const char *val = p + key_len;
             const char *val_end = line_end;
 
-            while (val < val_end && (*val == ' ' || *val == '\t')) val++;
-            while (val_end > val && (*(val_end - 1) == '\r' || *(val_end - 1) == ' ')) val_end--;
+            while (val < val_end && (*val == ' ' || *val == '\t'))
+                val++;
+            while (val_end > val && (*(val_end - 1) == '\r' || *(val_end - 1) == ' '))
+                val_end--;
 
             if (val < val_end) {
                 size_t len = (size_t)(val_end - val);
                 char *dup = malloc(len + 1);
-                if (!dup) return NULL;
+                if (!dup)
+                    return NULL;
                 memcpy(dup, val, len);
                 dup[len] = '\0';
                 return dup;
@@ -324,60 +287,44 @@ int select_variant_register(const char *register_content,
                             char **out_location)
 {
     const char *p = register_content;
-    char *first_location = NULL;
+    char *best_version = NULL;
+    int best_rank = VARIANT_NO_MATCH;
 
     *out_location = NULL;
 
     while (*p) {
         const char *block_start = p;
-        const char *block_end;
+        const char *block_end = strstr(p, "\n\n");
         char *ver, *arch, *mach, *loc;
-        int match;
+        int rank;
 
-        block_end = strstr(p, "\n\n");
-        if (!block_end) {
+        if (!block_end)
             block_end = p + strlen(p);
-            p = block_end;
-        } else {
-            p = block_end + 2;
-        }
+        p = *block_end ? block_end + 2 : block_end;
 
         loc = extract_register_field(block_start, block_end, "Location:");
-        if (!loc)
-            continue;
-
-        if (!first_location)
-            first_location = strdup(loc);
-
         ver = extract_register_field(block_start, block_end, "Version:");
         arch = extract_register_field(block_start, block_end, "Architecture:");
         mach = extract_register_field(block_start, block_end, "Machine:");
 
-        match = 1;
-        if (spec->version && ver && strcasecmp(spec->version, ver) != 0) match = 0;
-        if (spec->arch && arch && strcasecmp(spec->arch, arch) != 0) match = 0;
-        if (spec->machine && mach && strcasecmp(spec->machine, mach) != 0) match = 0;
-
-        free(ver);
+        rank = loc ? variant_rank(spec, ver, arch, mach) : VARIANT_NO_MATCH;
         free(arch);
         free(mach);
 
-        if (match) {
+        if (rank != VARIANT_NO_MATCH && variant_is_better(ver, rank, best_version, best_rank)) {
+            free(*out_location);
+            free(best_version);
             *out_location = loc;
-            free(first_location);
-            return 0;
+            best_version = ver;
+            best_rank = rank;
+            continue;
         }
-
         free(loc);
+        free(ver);
     }
 
-    if (!spec->version && !spec->arch && !spec->machine && first_location) {
-        *out_location = first_location;
-        return 0;
-    }
-
-    free(first_location);
-    return -1;
+    free(best_version);
+    return *out_location ? 0 : -1;
 }
 
 int parse_register_variants(const char *register_content,
@@ -416,7 +363,9 @@ int parse_register_variants(const char *register_content,
                 capacity = capacity ? capacity * 2 : 4;
                 tmp = realloc(list, capacity * sizeof(struct wcr_pkg_variant_s));
                 if (!tmp) {
-                    free(ver); free(arch); free(mach);
+                    free(ver);
+                    free(arch);
+                    free(mach);
                     free_variant_list(list, count);
                     return -1;
                 }
@@ -470,9 +419,12 @@ int parse_wcr_listing_variants(const char *listing,
                 field++;
                 i = 0;
             } else {
-                if (field == 0 && i < sizeof(ver) - 1) ver[i++] = *p;
-                else if (field == 1 && i < sizeof(arch) - 1) arch[i++] = *p;
-                else if (field == 2 && i < sizeof(mach) - 1) mach[i++] = *p;
+                if (field == 0 && i < sizeof(ver) - 1)
+                    ver[i++] = *p;
+                else if (field == 1 && i < sizeof(arch) - 1)
+                    arch[i++] = *p;
+                else if (field == 2 && i < sizeof(mach) - 1)
+                    mach[i++] = *p;
             }
             p++;
         }

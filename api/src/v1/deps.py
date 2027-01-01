@@ -1,11 +1,12 @@
-from typing import Generator
+from collections.abc import Generator
+
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
-from api.db.session import SessionLocal
-from api.db.models.user import User
-from api.core.rate_limiter import limiter
+
 from api.core.security import decode_access_token
+from api.db.models.user import User
+from api.db.session import SessionLocal
 
 _bearer = HTTPBearer()
 

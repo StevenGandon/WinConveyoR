@@ -1,6 +1,7 @@
 from time import sleep, time
 
-class Clock(object):
+
+class Clock:
     def __init__(self):
         self.old_time: int = time()
         self.last_dt: int = 0

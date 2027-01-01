@@ -1,5 +1,6 @@
 from hashlib import sha256
 
+
 def hash_file(file, algorithm = sha256, /, buffer_size = 65536):
     base_hash = algorithm()
 

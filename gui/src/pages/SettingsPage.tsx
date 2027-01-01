@@ -4,6 +4,8 @@ import { useSettings } from '../context/SettingsContext';
 import Header from '../components/layout/Header';
 import Card, { CardHeader, CardTitle, CardContent } from '../components/ui/Card';
 import Button from '../components/ui/Button';
+import HubCard from '../components/settings/HubCard';
+import SourcesCard from '../components/settings/SourcesCard';
 
 const SettingsPage: React.FC = () => {
   const { settings, updateSettings } = useSettings();
@@ -25,6 +27,9 @@ const SettingsPage: React.FC = () => {
 
       <div className="p-6 max-w-4xl">
         <div className="space-y-6">
+          <SourcesCard />
+          <HubCard />
+
           <Card>
             <CardHeader>
               <CardTitle>Appearance</CardTitle>
@@ -105,7 +110,7 @@ const SettingsPage: React.FC = () => {
                     <Eye size={18} className="text-wc-fg dark:text-wc-fg-dark" />
                     <span className="text-wc-fg dark:text-wc-fg-dark">Reduce motion</span>
                   </div>
-                  <label className="inline-flex items-center cursor-pointer">
+                  <label className="relative inline-flex items-center cursor-pointer">
                     <input
                       type="checkbox"
                       className="sr-only peer"
@@ -121,7 +126,7 @@ const SettingsPage: React.FC = () => {
                     <Keyboard size={18} className="text-wc-fg dark:text-wc-fg-dark" />
                     <span className="text-wc-fg dark:text-wc-fg-dark">Enable keyboard shortcuts</span>
                   </div>
-                  <label className="inline-flex items-center cursor-pointer">
+                  <label className="relative inline-flex items-center cursor-pointer">
                     <input
                       type="checkbox"
                       className="sr-only peer"
@@ -137,7 +142,7 @@ const SettingsPage: React.FC = () => {
                     <Terminal size={18} className="text-wc-fg dark:text-wc-fg-dark" />
                     <span className="text-wc-fg dark:text-wc-fg-dark">Show output page</span>
                   </div>
-                  <label className="inline-flex items-center cursor-pointer">
+                  <label className="relative inline-flex items-center cursor-pointer">
                     <input
                       type="checkbox"
                       className="sr-only peer"
@@ -163,7 +168,7 @@ const SettingsPage: React.FC = () => {
                 </div>
                 <p className="text-wc-muted dark:text-wc-muted-dark">Version 1.0.0</p>
                 <p className="text-wc-muted dark:text-wc-muted-dark mt-2">
-                  WinConveyoR is a modern package manager for Windows, designed with accessibility in mind.
+                  WinConveyoR is a modern package manager, designed with accessibility in mind.
                   It provides an easy way to discover, install, update, and manage software packages.
                 </p>
               </div>

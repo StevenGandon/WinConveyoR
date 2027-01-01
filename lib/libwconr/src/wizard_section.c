@@ -53,18 +53,19 @@ int wizard_get_string(const struct _wizard_ctx_s *ctx,
 {
     const unsigned char *entry;
     uint32_t length;
+    size_t room;
 
     if (!ctx || !str_out || !len_out)
         return (-1);
 
+    room = ctx->file_size - (size_t)(ctx->strndx_base - ctx->base);
+    if (strndx_offset > room || room - strndx_offset < WIZARD_STRING_LENGTH_SIZE)
+        return (-1);
+    room -= (size_t)strndx_offset + WIZARD_STRING_LENGTH_SIZE;
     entry = ctx->strndx_base + strndx_offset;
 
-    if ((size_t)(entry - ctx->base) + WIZARD_STRING_LENGTH_SIZE > ctx->file_size)
-        return (-1);
-
     length = wizard_be32(entry);
-
-    if ((size_t)(entry - ctx->base) + WIZARD_STRING_LENGTH_SIZE + length > ctx->file_size)
+    if (length > room)
         return (-1);
 
     *len_out = length;
@@ -104,9 +105,9 @@ const struct _wizard_section_entry_raw_s *wizard_get_section_by_name(const struc
         uint32_t sec_name_len;
 
         if (wizard_get_section_name(ctx, &ctx->sections[i],
-                                    &sec_name, &sec_name_len) == 0) {
-            if (sec_name_len == name_len &&
-                memcmp(sec_name, name, name_len) == 0) {
+                                    &sec_name, &sec_name_len)
+            == 0) {
+            if (sec_name_len == name_len && memcmp(sec_name, name, name_len) == 0) {
                 return (&ctx->sections[i]);
             }
         }
@@ -129,7 +130,7 @@ int wizard_get_section_data(const struct _wizard_ctx_s *ctx,
     section_offset = wizard_be64(section->section_offset);
     section_size = wizard_be64(section->section_size);
 
-    if (section_offset + section_size > ctx->file_size)
+    if (section_offset > ctx->file_size || section_size > ctx->file_size - section_offset)
         return (-1);
 
     *size_out = section_size;

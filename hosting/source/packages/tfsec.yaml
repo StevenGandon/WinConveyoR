@@ -1,0 +1,22 @@
+name: tfsec
+description: "A static analysis security scanner for Terraform code"
+homepage: https://tfsec.dev
+license: "MIT"
+
+layout: bin
+commands:
+  - tfsec
+  - tfsec-checkgen
+
+# arguments of the smoke test, [--version] by default
+test:
+  tfsec-checkgen: ["--help"]
+
+urls:
+  windows: https://github.com/aquasecurity/tfsec/releases/download/v{version}/tfsec_{version}_windows_amd64.tar.gz
+  linux: https://github.com/aquasecurity/tfsec/releases/download/v{version}/tfsec_{version}_linux_amd64.tar.gz
+
+versions:
+  "1.28.14":
+    windows: "a53c4d7c6c85029378c8895ffbf9b23ea04a887d20136dc1d24d1307cf1a0491"
+    linux: "329ae7f67f2f1813ebe08de498719ea7003c75d3ca24bb0b038369062508008e"

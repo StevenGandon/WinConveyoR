@@ -1,0 +1,22 @@
+name: kompose
+description: "Conversion tool for Docker Compose to container orchestrators such as Kubernetes (or OpenShift)"
+homepage: https://kompose.io/
+license: "Apache-2.0"
+license_url: https://raw.githubusercontent.com/kubernetes/kompose/v{version}/LICENSE
+
+layout: bin
+commands:
+  - kompose
+
+# arguments of the smoke test, [--version] by default
+test:
+  kompose: [version]
+
+urls:
+  windows: https://github.com/kubernetes/kompose/releases/download/v{version}/kompose-windows-amd64.exe
+  linux: https://github.com/kubernetes/kompose/releases/download/v{version}/kompose-linux-amd64
+
+versions:
+  "1.39.0":
+    windows: "663ae6648256b0f58120ed5a2b810c6739a2b068e68d813b2a7fbc82341a7730"
+    linux: "9a233e1e654f9cfb9ab179acc7d8b3082d509f3a3d3f587e46b095c1d183e538"

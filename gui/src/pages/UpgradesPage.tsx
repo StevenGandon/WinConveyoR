@@ -71,7 +71,7 @@ const UpgradesPage: React.FC = () => {
                         {pkg.name}
                       </h3>
                       <p className="text-xs text-wc-muted dark:text-wc-muted-dark mt-0.5">
-                        v{pkg.version}
+                        v{pkg.version} → v{pkg.availableVersion}
                       </p>
                     </div>
                   </div>

@@ -1,6 +1,5 @@
-from os.path import dirname, abspath, join
-
 import sys
+from os.path import abspath, dirname, join
 
 # hosting/mirror-server/src/common -> repository root
 _REPO_ROOT = abspath(join(dirname(__file__), "..", "..", "..", ".."))

@@ -1,1 +1,1 @@
-from .user import UserIn, UserOut, UserRegister, UserLogin, TokenOut
+from .user import TokenOut, UserIn, UserLogin, UserOut, UserPublic, UserRegister

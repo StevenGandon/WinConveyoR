@@ -31,25 +31,22 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
-          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          RELEASE_STARTED_AT: ${{ github.event.workflow_run.run_started_at }}
         run: |
           set -euo pipefail
 
-          TAG=""
-          for t in $(gh release list \
-                       --repo "$REPO" \
-                       --limit 20 \
-                       --json tagName \
-                       --jq '.[].tagName | select(test("^v[0-9]+\\.[0-9]+\\.[0-9]+-(dev|stable)$"))'); do
-            SHA="$(gh api "repos/${REPO}/commits/${t}" --jq .sha)"
-            if [ "$SHA" = "$HEAD_SHA" ]; then
-              TAG="$t"
-              break
-            fi
-          done
+          # head_sha is the head of the branch when the release workflow started, not always the
+          # commit it released: take the release it has just published
+          TAG="$(gh release list \
+                   --repo "$REPO" \
+                   --limit 20 \
+                   --json tagName,publishedAt \
+                   --jq '[.[] | select(.publishedAt >= env.RELEASE_STARTED_AT)
+                              | select(.tagName | test("^v[0-9]+\\.[0-9]+\\.[0-9]+-(dev|stable)$"))]
+                         | sort_by(.publishedAt) | last | .tagName // empty')"
 
           if [ -z "$TAG" ]; then
-            echo "::error::No release tag found for commit ${HEAD_SHA}"
+            echo "::error::No release published since ${RELEASE_STARTED_AT}"
             exit 1
           fi
 
@@ -85,7 +82,7 @@ jobs:
       - name: Checkout (released commit)
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
+          ref: ${{ needs.versioning.outputs.tag }}
 
       - uses: actions/setup-python@v5
         with:
@@ -107,7 +104,7 @@ jobs:
       - name: Checkout (released commit)
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
+          ref: ${{ needs.versioning.outputs.tag }}
 
       - uses: actions/setup-python@v5
         with:
@@ -148,7 +145,8 @@ jobs:
 
   publish-pypi:
     name: Publish to PyPI
-    if: needs.versioning.outputs.stable == 'true'
+    # PyPI only trusts the official repository
+    if: needs.versioning.outputs.stable == 'true' && github.repository == 'StevenGandon/WinConveyoR'
     needs: [versioning, build]
     runs-on: ubuntu-latest
     environment:
@@ -167,7 +165,7 @@ jobs:
 
   publish-testpypi:
     name: Publish to TestPyPI
-    if: needs.versioning.outputs.stable != 'true'
+    if: needs.versioning.outputs.stable != 'true' && github.repository == 'StevenGandon/WinConveyoR'
     needs: [versioning, build]
     runs-on: ubuntu-latest
     environment:

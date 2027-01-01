@@ -2,7 +2,8 @@ import copy
 import io
 import os
 import struct
-from typing import Any, Dict, Hashable, Optional
+from collections.abc import Hashable
+from typing import Any, Optional
 
 MAGIC = b"\x00\xca\xc5\xe0"
 LABEL = b"cache-cache"
@@ -86,11 +87,11 @@ def _decode(fp) -> Any:
 def _type_name(obj_type: type) -> str:
     return f"{obj_type.__module__}.{obj_type.__qualname__}"
 
-class Cache(object):
+class Cache:
     """A snapshot of an object's cached field values (field name -> value)."""
 
-    def __init__(self, values: Optional[Dict[str, Any]] = None):
-        self.values: Dict[str, Any] = dict(values) if values else {}
+    def __init__(self, values: dict[str, Any] | None = None):
+        self.values: dict[str, Any] = dict(values) if values else {}
 
     def copy(self) -> "Cache":
         return Cache(copy.deepcopy(self.values))
@@ -99,7 +100,7 @@ class Cache(object):
         return f"Cache({self.values!r})"
 
 
-class CacheSchema(object):
+class CacheSchema:
     """
     Describes how instances of a type are cached.
 
@@ -110,7 +111,7 @@ class CacheSchema(object):
 
     _KEY_TYPES = (str, int, float, bool, bytes)
 
-    def __init__(self, key: str, fields: Dict[str, type]):
+    def __init__(self, key: str, fields: dict[str, type]):
         if key in fields:
             raise ValueError("the key attribute must not also be a cached field.")
         self.key = key
@@ -148,10 +149,10 @@ class CacheSchema(object):
                 setattr(obj, name, copy.deepcopy(cache.values[name]))
 
 
-class CacheService(object):
+class CacheService:
     def __init__(self):
-        self.schemas: Dict[type, tuple] = {}
-        self.data: Dict[type, Dict[Hashable, Cache]] = {}
+        self.schemas: dict[type, tuple] = {}
+        self.data: dict[type, dict[Hashable, Cache]] = {}
 
     def register(self, obj_type: type, obj_schema: CacheSchema, default_replication: Cache):
         self.schemas[obj_type] = (obj_schema, default_replication)
@@ -179,6 +180,10 @@ class CacheService(object):
         schema, _ = self.schemas[type(obj)]
         self.data.setdefault(type(obj), {})[schema.key_of(obj)] = schema.extract(obj)
 
+    def forget(self, obj_type: type, key: Hashable):
+        """Drop what is stored for an object that no longer exists."""
+        self.data.get(obj_type, {}).pop(key, None)
+
     def load(self, file: str) -> bool:
         """
         Merge entries from `file` into the cache (loaded entries overwrite
@@ -205,7 +210,7 @@ class CacheService(object):
                     name = _decode(entry)
                     key = _decode(entry)
                     values = _decode(entry)
-                except (struct.error, UnicodeDecodeError, ValueError) as e:
+                except (struct.error, TypeError, ValueError, RecursionError) as e:
                     raise RuntimeError("invalid file format.") from e
 
                 if not isinstance(name, str) or not isinstance(values, dict):
@@ -247,5 +252,3 @@ class CacheService(object):
         with open(tmp, "wb") as fp:
             fp.write(bytes(arr))
         os.replace(tmp, file)
-
-

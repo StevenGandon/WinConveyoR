@@ -52,7 +52,7 @@ Name: "custom";  Description: "Custom installation"; Flags: iscustom
 [Components]
 Name: "core";     Description: "Command-line tools and runtime library (required)"; Types: full compact custom; Flags: fixed
 Name: "server";   Description: "Mirror server (wcrmirror)"; Types: full
-Name: "devtools"; Description: "Developer tools (wcrpackager, wcrgenkey, header_gen) and C headers"; Types: full
+Name: "devtools"; Description: "Developer tools (wcrpackager, wcrgenkey, wcrgencert, header_gen) and C headers"; Types: full
 Name: "daemon";   Description: "Background service"; Types: full
 
 [Tasks]
@@ -71,6 +71,7 @@ Source: "{#SourceDir}\bin\wcrmgr.exe"; DestDir: "{app}\bin"; Components: server;
 Source: "{#SourceDir}\bin\wcrmirror.exe"; DestDir: "{app}\bin"; Components: server; Flags: ignoreversion
 Source: "{#SourceDir}\bin\wcrpackager.exe"; DestDir: "{app}\bin"; Components: server; Flags: ignoreversion
 Source: "{#SourceDir}\bin\wcrgenkey.exe";   DestDir: "{app}\bin"; Components: server; Flags: ignoreversion
+Source: "{#SourceDir}\bin\wcrgencert.exe";  DestDir: "{app}\bin"; Components: server; Flags: ignoreversion
 
 Source: "{#SourceDir}\bin\header_gen.exe";  DestDir: "{app}\bin"; Components: devtools; Flags: ignoreversion
 Source: "{#SourceDir}\include\*"; DestDir: "{app}\include"; Components: devtools; Flags: ignoreversion recursesubdirs createallsubdirs

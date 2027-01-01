@@ -126,16 +126,14 @@ We use the information we collect for the following purposes:
 The following data is stored **only on your device**:
 
 - **Package cache** - Downloaded packages stored temporarily
-  - Linux: `~/.cache/wcr/` or `/var/cache/wcr/`
-  - Windows: `%LOCALAPPDATA%\wcr\cache\`
+  - Linux and macOS: `~/.cache/wcr/`
+  - Windows: `%LOCALAPPDATA%\cache\wcr\`
 
 - **Configuration files** - Your WinConveyoR settings
-  - Linux: `/etc/wcr.conf` and `/etc/wcr.d/sources.conf`
-  - Windows: `%APPDATA%\wcr\wcr.conf` and `%APPDATA%\wcr\sources.conf`
+  - Linux and macOS: `~/.config/wcr/`
+  - Windows: `%USERPROFILE%\.config\wcr\`
 
-- **Log files** - Application logs containing warnings and errors
-  - Linux: `/var/log/wcr/` or `~/.local/share/wcr/logs/`
-  - Windows: `%APPDATA%\wcr\logs\`
+- **Log file** - Messages of the background service: `daemon.log`, in the cache folder
 
 **Important:** All local data remains on your device and is never transmitted to our servers unless you explicitly use features requiring server communication (like the Marketplace).
 
@@ -301,19 +299,21 @@ You can manage locally stored data at any time:
 **Clear cache:**
 ```bash
 # Linux/macOS
-rm -rf ~/.cache/wcr/
+rm -f ~/.cache/wcr/*.tar.gz
 
 # Windows
-rmdir /s %LOCALAPPDATA%\wcr\cache\
+del %LOCALAPPDATA%\cache\wcr\*.tar.gz
 ```
+
+Keep the rest of the folder while packages are installed: it is needed to uninstall them.
 
 **Delete logs:**
 ```bash
-# Linux
-rm -rf ~/.local/share/wcr/logs/
+# Linux/macOS
+rm -f ~/.cache/wcr/daemon.log*
 
 # Windows
-rmdir /s %APPDATA%\wcr\logs\
+del %LOCALAPPDATA%\cache\wcr\daemon.log*
 ```
 
 #### Community Hub Account Deletion
@@ -503,11 +503,6 @@ When opening a privacy-related issue:
 **For sensitive privacy matters involving your personal data:**
 - Open an issue and request private communication
 - We will reach out to you privately to handle your request
-
-#### Discord Community
-For general community discussions:
-
-[Join WinConveyoR Discord](#)
 
 #### Repository
 Main project repository:

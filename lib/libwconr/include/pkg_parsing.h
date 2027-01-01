@@ -8,7 +8,6 @@
     int find_package_in_list(const char *pkgs_list_path, const char *package_name,
                               char **out_register_path, char **out_checksum,
                               char **out_version);
-    int parse_first_location(const char *register_content, char **out_location);
     int select_variant_register(const char *register_content,
                                 const struct pkg_specifier *spec,
                                 char **out_location);

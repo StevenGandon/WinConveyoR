@@ -1,0 +1,21 @@
+name: caddy
+description: "Web server with automatic HTTPS"
+homepage: https://caddyserver.com
+license: "Apache-2.0"
+
+layout: bin
+commands:
+  - caddy
+
+# arguments of the smoke test, [--version] by default
+test:
+  caddy: [version]
+
+urls:
+  windows: https://github.com/caddyserver/caddy/releases/download/v{version}/caddy_{version}_windows_amd64.zip
+  linux: https://github.com/caddyserver/caddy/releases/download/v{version}/caddy_{version}_linux_amd64.tar.gz
+
+versions:
+  "2.11.9":
+    windows: "ad93112d335ee687100c4c9f11bced16ca590377976b7fe7883882b9e797e472"
+    linux: "5b8cb7faf8726a2028ad96a66e54e6e81e8f361bc6175e5d22bbd997cc5177fb"

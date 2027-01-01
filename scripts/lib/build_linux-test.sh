@@ -12,9 +12,10 @@ cmake ../../lib/libwconr \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
     -DSANITIZE=OFF \
-    -DBUILD_TESTS=ON
+    -DBUILD_TESTS=ON \
+    -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 
-cmake --build . -- -j$(nproc)
+cmake --build . -- -j"$(nproc)"
 
 ctest --test-dir . --output-on-failure
 

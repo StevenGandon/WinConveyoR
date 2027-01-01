@@ -5,32 +5,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#ifdef _WIN32
-
-unsigned char *wcr_encrypt(EVP_PKEY *pubkey,
-                           const unsigned char *plaintext, size_t plain_len,
-                           size_t *out_len)
-{
-    (void)pubkey; (void)plaintext; (void)plain_len;
-    *out_len = 0;
-    return NULL;
-}
-
-unsigned char *wcr_decrypt(EVP_PKEY *privkey,
-                           const unsigned char *ciphertext, size_t cipher_len,
-                           size_t *out_len)
-{
-    (void)privkey; (void)ciphertext; (void)cipher_len;
-    *out_len = 0;
-    return NULL;
-}
-
-EVP_PKEY *parse_pubkey_pem(const char *pem) { (void)pem; return NULL; }
-EVP_PKEY *generate_rsa_keypair(void) { return NULL; }
-char *serialize_pubkey_pem(EVP_PKEY *key) { (void)key; return NULL; }
-
-#else
-
 #include <openssl/evp.h>
 #include <openssl/pem.h>
 #include <openssl/rand.h>
@@ -46,11 +20,7 @@ static unsigned char *rsa_encrypt_key(EVP_PKEY *pubkey,
     *out_len = 0;
     if (!ctx)
         return NULL;
-    if (EVP_PKEY_encrypt_init(ctx) <= 0 ||
-        EVP_PKEY_CTX_set_rsa_padding(ctx, RSA_PKCS1_OAEP_PADDING) <= 0 ||
-        EVP_PKEY_CTX_set_rsa_oaep_md(ctx, EVP_sha256()) <= 0 ||
-        EVP_PKEY_CTX_set_rsa_mgf1_md(ctx, EVP_sha256()) <= 0 ||
-        EVP_PKEY_encrypt(ctx, NULL, out_len, aes_key, WCR_AES_KEY_SIZE) <= 0) {
+    if (EVP_PKEY_encrypt_init(ctx) <= 0 || EVP_PKEY_CTX_set_rsa_padding(ctx, RSA_PKCS1_OAEP_PADDING) <= 0 || EVP_PKEY_CTX_set_rsa_oaep_md(ctx, EVP_sha256()) <= 0 || EVP_PKEY_CTX_set_rsa_mgf1_md(ctx, EVP_sha256()) <= 0 || EVP_PKEY_encrypt(ctx, NULL, out_len, aes_key, WCR_AES_KEY_SIZE) <= 0) {
         EVP_PKEY_CTX_free(ctx);
         return NULL;
     }
@@ -86,15 +56,13 @@ static unsigned char *aes_encrypt_data(const unsigned char *aes_key,
         EVP_CIPHER_CTX_free(ctx);
         return NULL;
     }
-    if (EVP_EncryptInit_ex(ctx, EVP_aes_256_cbc(), NULL, aes_key, iv) != 1 ||
-        EVP_EncryptUpdate(ctx, ciphertext, &len, plaintext, (int)plain_len) != 1 ||
-        EVP_EncryptFinal_ex(ctx, ciphertext + len, &final_len) != 1) {
+    if (EVP_EncryptInit_ex(ctx, EVP_aes_256_cbc(), NULL, aes_key, iv) != 1 || EVP_EncryptUpdate(ctx, ciphertext, &len, plaintext, (int)plain_len) != 1 || EVP_EncryptFinal_ex(ctx, ciphertext + len, &final_len) != 1) {
         EVP_CIPHER_CTX_free(ctx);
         free(ciphertext);
         return NULL;
     }
     EVP_CIPHER_CTX_free(ctx);
-    *out_len = (size_t)(len + final_len);
+    *out_len = (size_t)len + (size_t)final_len;
     return ciphertext;
 }
 
@@ -112,8 +80,7 @@ unsigned char *wcr_encrypt(EVP_PKEY *pubkey,
 
     *out_len = 0;
 
-    if (RAND_bytes(aes_key, WCR_AES_KEY_SIZE) != 1 ||
-        RAND_bytes(iv, WCR_AES_IV_SIZE) != 1)
+    if (RAND_bytes(aes_key, WCR_AES_KEY_SIZE) != 1 || RAND_bytes(iv, WCR_AES_IV_SIZE) != 1)
         return NULL;
 
     encrypted_key = rsa_encrypt_key(pubkey, aes_key, &encrypted_key_len);
@@ -152,11 +119,7 @@ static int rsa_decrypt_key(EVP_PKEY *privkey,
 
     if (!ctx)
         return -1;
-    if (EVP_PKEY_decrypt_init(ctx) <= 0 ||
-        EVP_PKEY_CTX_set_rsa_padding(ctx, RSA_PKCS1_OAEP_PADDING) <= 0 ||
-        EVP_PKEY_CTX_set_rsa_oaep_md(ctx, EVP_sha256()) <= 0 ||
-        EVP_PKEY_CTX_set_rsa_mgf1_md(ctx, EVP_sha256()) <= 0 ||
-        EVP_PKEY_decrypt(ctx, buf, &buf_len, encrypted_key, WCR_RSA_KEY_BYTES) <= 0) {
+    if (EVP_PKEY_decrypt_init(ctx) <= 0 || EVP_PKEY_CTX_set_rsa_padding(ctx, RSA_PKCS1_OAEP_PADDING) <= 0 || EVP_PKEY_CTX_set_rsa_oaep_md(ctx, EVP_sha256()) <= 0 || EVP_PKEY_CTX_set_rsa_mgf1_md(ctx, EVP_sha256()) <= 0 || EVP_PKEY_decrypt(ctx, buf, &buf_len, encrypted_key, WCR_RSA_KEY_BYTES) <= 0) {
         EVP_PKEY_CTX_free(ctx);
         return -1;
     }
@@ -185,15 +148,13 @@ static unsigned char *aes_decrypt_data(const unsigned char *aes_key,
         EVP_CIPHER_CTX_free(ctx);
         return NULL;
     }
-    if (EVP_DecryptInit_ex(ctx, EVP_aes_256_cbc(), NULL, aes_key, iv) != 1 ||
-        EVP_DecryptUpdate(ctx, plaintext, &len, ciphertext, (int)cipher_len) != 1 ||
-        EVP_DecryptFinal_ex(ctx, plaintext + len, &final_len) != 1) {
+    if (EVP_DecryptInit_ex(ctx, EVP_aes_256_cbc(), NULL, aes_key, iv) != 1 || EVP_DecryptUpdate(ctx, plaintext, &len, ciphertext, (int)cipher_len) != 1 || EVP_DecryptFinal_ex(ctx, plaintext + len, &final_len) != 1) {
         EVP_CIPHER_CTX_free(ctx);
         free(plaintext);
         return NULL;
     }
     EVP_CIPHER_CTX_free(ctx);
-    *out_len = (size_t)(len + final_len);
+    *out_len = (size_t)len + (size_t)final_len;
     plaintext[*out_len] = '\0';
     return plaintext;
 }
@@ -244,10 +205,7 @@ EVP_PKEY *generate_rsa_keypair(void)
     EVP_PKEY *key = NULL;
     EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, NULL);
 
-    if (!ctx ||
-        EVP_PKEY_keygen_init(ctx) <= 0 ||
-        EVP_PKEY_CTX_set_rsa_keygen_bits(ctx, WCR_RSA_KEY_SIZE) <= 0 ||
-        EVP_PKEY_keygen(ctx, &key) <= 0) {
+    if (!ctx || EVP_PKEY_keygen_init(ctx) <= 0 || EVP_PKEY_CTX_set_rsa_keygen_bits(ctx, WCR_RSA_KEY_SIZE) <= 0 || EVP_PKEY_keygen(ctx, &key) <= 0) {
         EVP_PKEY_CTX_free(ctx);
         return NULL;
     }
@@ -287,5 +245,3 @@ char *serialize_pubkey_pem(EVP_PKEY *key)
     BIO_free(bio);
     return escaped;
 }
-
-#endif

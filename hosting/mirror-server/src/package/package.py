@@ -1,16 +1,28 @@
-from os.path import join, isfile, isdir, basename, dirname, splitext, relpath
 from datetime import datetime
-from os import mkdir, remove, makedirs
+from hashlib import md5, sha256
+from os import makedirs, mkdir, remove
+from os.path import basename, dirname, isdir, isfile, join, relpath, splitext
 from shutil import copyfile
-from hashlib import sha256, md5
 
-from ..common import hash_file
-from ..undo import UndoStack, UndoStepSetItem, UndoStepSetAttr, UndoStepDelItem
-
+from ..common import check_token, copy_replace, hash_file, replace_file, version_key
+from ..undo import UndoStack, UndoStepDelItem, UndoStepSetAttr, UndoStepSetItem
 from .package_listing import PackageListing
 
-class Package(object):
-    def __init__(self, name="", location=None, latest = None, hsh = 0, backup_path: str = None, /, load: bool=False, recursive_load: bool = False, base_path = None, undo_stack = None):
+
+class Package:
+    def __init__(
+        self,
+        name="",
+        location=None,
+        latest=None,
+        hsh=0,
+        backup_path: str = None,
+        /,
+        load: bool = False,
+        recursive_load: bool = False,
+        base_path=None,
+        undo_stack=None,
+    ):
         self.name = name
         self.latest = latest
         self.location = location.replace('\\', '/') if location else location
@@ -32,10 +44,48 @@ class Package(object):
             self.load()
 
     def __str__(self):
-        return f"{'~' if not self.loaded else ''}Package[{self.name}]<{self.hash}~{self.latest}>@{self.location} -> [{', '.join(map(lambda x: f'{x}: {self.listing[x]}', self.listing))}]"
+        listing = ", ".join(f"{x}: {self.listing[x]}" for x in self.listing)
+        state = "" if self.loaded else "~"
+        return (f"{state}Package[{self.name}]<{self.hash}~{self.latest}>@{self.location} -> [{listing}]")
 
     def __repr__(self):
         return (self.__str__())
+
+    def _load_listing(self, data):
+        listing = PackageListing(
+            data.get("Architecture", "ukn"),
+            data.get("Version", "0.0.0"),
+            data.get("Machine", "ukn"),
+            data.get("Location", "???"),
+            load=self.recursive_load,
+            base_path=self.base_path,
+        )
+
+        # keyed by location, unique per version, architecture and machine: variants can share
+        # their version, and even their archive
+        self.listing[listing.location] = listing
+
+    def _find_key(self, hsh):
+        if (hsh in self.listing):
+            return (hsh)
+
+        for key, item in self.listing.items():
+            if (not item.loaded):
+                item.load()
+            if (item.package_data.get("SHA256") == hsh):
+                return (key)
+        return (None)
+
+    def _sorted_listing(self):
+        # newest version first: clients take the first matching entry
+        return (sorted(self.listing.values(), key=lambda x: version_key(x.version), reverse=True))
+
+    def _refresh_latest(self):
+        prev_latest = self.latest
+        self.latest = max((item.version for item in self.listing.values()), key=version_key, default=None)
+
+        if (self.latest != prev_latest):
+            self.undo_stack.register_action(UndoStepSetAttr(self, "latest", prev_latest))
 
     def load(self):
         if (not self.location):
@@ -46,21 +96,20 @@ class Package(object):
             self.loaded = True
             return
 
-        with open(list_path, 'r') as fp:
+        with open(list_path) as fp:
             data = {}
 
             for item in fp.readlines():
                 if not item.strip():
-                    temp = PackageListing(data.get("Architecture", "ukn"), data.get("Version", "0.0.0"), data.get("Machine", "ukn"), data.get("Location", "???"), load=self.recursive_load, base_path=self.base_path)
-                    self.listing[temp.package_data.get("SHA256", f"???-{data.get('Version', '???')}")] = temp
+                    if (data):
+                        self._load_listing(data)
                     data.clear()
                     continue
 
                 data[item.split(':')[0].strip()] = ':'.join(item.split(':')[1:]).strip()
 
             if (data):
-                temp = PackageListing(data.get("Architecture", "ukn"), data.get("Version", "0.0.0"), data.get("Machine", "ukn"), data.get("Location", "???"), load=self.recursive_load, base_path=self.base_path)
-                self.listing[temp.package_data.get("SHA256", f"???-{data.get('Version', '???')}")] = temp
+                self._load_listing(data)
                 data.clear()
 
         self.loaded = True
@@ -88,13 +137,13 @@ class Package(object):
             if (item.loaded):
                 item.write(backup_parent)
 
-        with open(join(self.base_path, self.location.lstrip('/')), 'wb+') as fp:
-            last = len(self.listing)
-
-            for i, item in enumerate(self.listing.values()):
-                content = f"Architecture: {item.architecture}\nVersion: {item.version}\nMachine: {item.machine}\nLocation: {item.location}\n{_linebreak if last - 1 != i else ''}".encode()
-                fp.write(content)
-                hsh.update(content)
+        content = _linebreak.join(
+            f"Architecture: {item.architecture}\nVersion: {item.version}\n"
+            f"Machine: {item.machine}\nLocation: {item.location}\n"
+            for item in self._sorted_listing()
+        ).encode()
+        replace_file(join(self.base_path, self.location.lstrip('/')), content)
+        hsh.update(content)
 
         self.hash = hsh.hexdigest()
 
@@ -112,24 +161,33 @@ class Package(object):
         arch = package_metadata.get("architecture", "x64")
         version = package_metadata.get("version", "1.0.0")
         machine = package_metadata.get("machine", "Gen-Linux")
+        for field, value in (("architecture", arch), ("version", version), ("machine", machine)):
+            check_token(field, value)
+
         description = package_metadata.get("description", f"{self.name} package.")
-        deps = package_metadata.get("deps", [])
+        deps = package_metadata.get("deps", package_metadata.get("depends", []))
         name = f"{self.name}_{arch}_{machine.lower()}_{version.replace('.', '-')}"
-        path = copyfile(package_location, join(package_files_dir, name + splitext(package_location)[1]))
+        makedirs(package_files_dir, exist_ok=True)
+        path = copy_replace(package_location, join(package_files_dir, name + splitext(package_location)[1]))
         json_path = join(package_files_dir, name + ".json")
         package_hash = hash_file(path)
 
-        prev_latest = self.latest
+        location = '/' + relpath(json_path, self.base_path).replace('\\', '/').lstrip('/')
 
         self.undo_stack.start_regisering_undo(f"add_package_listing:{package_hash}")
 
-        self.listing[package_hash] = PackageListing(
+        # same version, architecture and machine: replace the previous build
+        if (location in self.listing):
+            self.undo_stack.register_action(UndoStepDelItem(self.listing[location], self.listing, location))
+            del self.listing[location]
+
+        self.listing[location] = PackageListing(
             arch,
             version,
             machine,
-            '/' + relpath(json_path, self.base_path).replace('\\', '/').lstrip('/'), base_path=self.base_path
+            location, base_path=self.base_path
         )
-        self.listing[package_hash].package_data = {
+        self.listing[location].package_data = {
             "package": self.name,
             "version": version,
             "architecture": arch,
@@ -137,45 +195,40 @@ class Package(object):
             "depends": deps,
             "description": description,
             "address": '/' + relpath(path, self.base_path).replace('\\', '/').lstrip('/'),
-            "added_at": round(datetime.now().timestamp()),
+            "added_at": package_metadata.get("added_at", round(datetime.now().timestamp())),
             "SHA256": package_hash,
             "MD5sum": hash_file(path, md5)
         }
 
-        self.listing[package_hash].loaded = True
+        self.listing[location].loaded = True
 
 
-        self.undo_stack.register_action(UndoStepSetItem(self.listing, package_hash))
+        self.undo_stack.register_action(UndoStepSetItem(self.listing, location))
 
-        if (self.latest):
-            self.latest = version if int(version.replace('.', '')) > int(self.latest.replace('.', '')) else self.latest
-        else:
-            self.latest = version
-
-        if (self.latest != prev_latest):
-            self.undo_stack.register_action(UndoStepSetAttr(self, "latest", prev_latest))
-
+        self._refresh_latest()
         self.undo_stack.end_regisering_undo()
 
-        return (self.listing[package_hash])
+        return (self.listing[location])
 
     def get_package_listing(self, hsh):
         if (not self.loaded):
             self.load()
 
-        return self.listing[hsh]
+        return self.listing[self._find_key(hsh)]
 
     def has_package_listing(self, hsh):
         if (not self.loaded):
             self.load()
 
-        return (hsh in self.listing)
+        return (self._find_key(hsh) is not None)
 
     def remove_package_listing(self, hsh, *, hard_delete = False):
         if (not self.loaded):
             self.load()
 
-        if (hsh not in self.listing):
+        hsh = self._find_key(hsh)
+
+        if (hsh is None):
             return
 
         self.undo_stack.start_regisering_undo(f"remove_package_listing:{hsh}")
@@ -192,16 +245,31 @@ class Package(object):
             if (not isdir(join(self.backup_path, "deleted"))):
                 mkdir(join(self.backup_path, "deleted"))
             filename, *extension = basename(listing_location).split('.')
-            copyfile(listing_location, join(self.backup_path, "deleted", filename + '-' + hash_file(listing_location, md5) + '.' + '.'.join(extension)))
+            copyfile(
+                listing_location,
+                join(
+                    self.backup_path,
+                    "deleted",
+                    filename + '-' + hash_file(listing_location, md5) + '.' + '.'.join(extension),
+                ),
+            )
             remove(listing_location)
 
             filename, *extension = basename(archive_location).split('.')
-            copyfile(archive_location, join(self.backup_path, "deleted", filename + '-' + hash_file(archive_location, md5) + '.' + '.'.join(extension)))
+            copyfile(
+                archive_location,
+                join(
+                    self.backup_path,
+                    "deleted",
+                    filename + '-' + hash_file(archive_location, md5) + '.' + '.'.join(extension),
+                ),
+            )
             remove(archive_location)
 
         self.undo_stack.register_action(UndoStepDelItem(self.listing[hsh], self.listing, hsh))
 
         del self.listing[hsh]
+        self._refresh_latest()
 
         self.undo_stack.end_regisering_undo()
 

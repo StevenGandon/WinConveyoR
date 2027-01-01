@@ -11,4 +11,4 @@ cmake ../../lib/libwconr \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
     -DSANITIZE=OFF
-cmake --build . -- -j$(sysctl -n hw.ncpu)
+cmake --build . -- -j"$(sysctl -n hw.ncpu)"

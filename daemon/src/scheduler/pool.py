@@ -1,10 +1,10 @@
-from .job import Job, JobResult
-
 from time import sleep
+
+from .job import Job
 
 _STATIC_DEF_POOL = None
 
-class Pool(object):
+class Pool:
     def __init__(self, jobs: list, *, concurrent_threads: int = 5):
         self.concurrent_threads_max: int = concurrent_threads
 
@@ -56,12 +56,12 @@ class Pool(object):
             item.close()
 
         self.collect_result_and_clear_job()
-        
+
         for item in self.jobs:
             item.close()
 
         self.jobs.clear()
-    
+
     def __del__(self):
         self.close()
 
@@ -72,3 +72,4 @@ def get_default_pool() -> Pool:
         return (_STATIC_DEF_POOL)
 
     _STATIC_DEF_POOL = Pool([])
+    return (_STATIC_DEF_POOL)

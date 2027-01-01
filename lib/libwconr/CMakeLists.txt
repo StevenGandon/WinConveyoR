@@ -48,19 +48,19 @@ set(CURL_USE_LIBPSL OFF CACHE BOOL "No public suffix list" FORCE)
 set(CURL_USE_LIBSSH2 OFF CACHE BOOL "No SSH" FORCE)
 set(CURL_BROTLI OFF CACHE BOOL "No brotli" FORCE)
 set(CURL_ZSTD OFF CACHE BOOL "No zstd" FORCE)
+set(CURL_ZLIB OFF CACHE STRING "No zlib" FORCE)
 
-if(WIN32)
-    set(CURL_USE_SCHANNEL ON CACHE BOOL "Use native Schannel" FORCE)
-elseif(APPLE)
-    set(CURL_USE_SECTRANSP ON CACHE BOOL "Use Secure Transport" FORCE)
-    set(CURL_USE_OPENSSL OFF CACHE BOOL "" FORCE)
-else()
-    set(CURL_USE_OPENSSL ON CACHE BOOL "Use OpenSSL" FORCE)
-endif()
+# the same library everywhere: Schannel and Secure Transport do not read the PEM
+# certificates of a protected source. The authorities of the system are chosen in
+# pkg_downloader.c
+set(CURL_USE_SCHANNEL OFF CACHE BOOL "" FORCE)
+set(CURL_USE_SECTRANSP OFF CACHE BOOL "" FORCE)
+set(CURL_USE_OPENSSL ON CACHE BOOL "Use OpenSSL" FORCE)
 
 FetchContent_Declare(
   curl
-  URL https://curl.se/download/curl-8.11.1.tar.gz
+  URL https://curl.se/download/curl-8.24.0.tar.gz
+  URL_HASH SHA256=879678355aba249bff88332d297dae28c606dbd435720faa52d166c2abf15ef4
 )
 FetchContent_MakeAvailable(curl)
 
@@ -101,7 +101,6 @@ if(SANITIZE)
         -fno-omit-frame-pointer
         -fno-common
         -fstack-protector-all
-        -fstack-check
         -g
     )
     add_link_options(-fsanitize=address,undefined)
@@ -129,17 +128,21 @@ set(LIBWCONR_SOURCES
     src/sync_package_list.c
     src/install_package.c
     src/uninstall_package.c
+    src/replace_package.c
+    src/clean_cache.c
+    src/operation.c
     src/pkg_registry.c
-    src/http_headers.c
-    src/http_parsing.c
-    src/http_request.c
-    src/http_response.c
     src/wcr_state.c
     src/wcr_client.c
     src/wcr_crypt.c
     src/pkg_specifier.c
-
-    src/modules/source/source_handler.c
+    src/pkg_variant.c
+    src/str_utils.c
+    src/process.c
+    src/net_compat.c
+    src/integration.c
+    src/integration_posix.c
+    src/integration_win.c
 
     src/pars_wizard.c
     src/wizard_endian.c
@@ -155,11 +158,6 @@ set(LIBWCONR_SOURCES
     src/wizard_runner.c
 )
 
-if(WIN32)
-    list(APPEND LIBWCONR_SOURCES src/win/http.c)
-else()
-    list(APPEND LIBWCONR_SOURCES src/posix/http.c)
-endif()
 
 add_library(wconr SHARED ${LIBWCONR_SOURCES})
 
@@ -167,6 +165,12 @@ target_compile_definitions(wconr
     PRIVATE
         WCR_DEFAULT_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../../assets/wizard"
 )
+
+# the coverage of the tests is the coverage of the library, not of the test files
+if(BUILD_TESTS)
+    target_compile_options(wconr PRIVATE --coverage)
+    target_link_options(wconr PRIVATE --coverage)
+endif()
 
 target_compile_options(wconr
     PRIVATE
@@ -182,7 +186,7 @@ target_link_libraries(wconr
 )
 
 if(WIN32)
-    target_link_libraries(wconr PRIVATE ws2_32)
+    target_link_libraries(wconr PRIVATE ws2_32 ole32 uuid shell32 advapi32 user32)
 else()
     target_link_libraries(wconr PRIVATE pthread)
 endif()
@@ -225,21 +229,23 @@ foreach(lib LibXml2)
     endif()
 endforeach()
 
-# OpenSSL runtime (Windows): libwconr.dll imports libcrypto-<N>-x64.dll, which is
-# not a system DLL. It was never shipped and only worked when another program put
+# OpenSSL runtime (Windows): libwconr.dll imports libcrypto-<N>-x64.dll and libcurl.dll
+# libssl-<N>-x64.dll, which are not system DLLs. The first one was never shipped and only worked when another program put
 # a matching one in PATH (broke when MSYS2 moved from OpenSSL 3 to 4).
 if(WIN32)
     get_filename_component(OPENSSL_LIB_DIR "${OPENSSL_CRYPTO_LIBRARY}" DIRECTORY)
-    file(GLOB OPENSSL_CRYPTO_DLLS
+    file(GLOB OPENSSL_DLLS
         "${OPENSSL_LIB_DIR}/../bin/libcrypto-*.dll"
+        "${OPENSSL_LIB_DIR}/../bin/libssl-*.dll"
         "${OPENSSL_ROOT_DIR}/bin/libcrypto-*.dll"
+        "${OPENSSL_ROOT_DIR}/bin/libssl-*.dll"
     )
-    list(REMOVE_DUPLICATES OPENSSL_CRYPTO_DLLS)
-    if(NOT OPENSSL_CRYPTO_DLLS)
+    list(REMOVE_DUPLICATES OPENSSL_DLLS)
+    if(NOT OPENSSL_DLLS)
         message(FATAL_ERROR "OpenSSL runtime (libcrypto-*.dll) not found near ${OPENSSL_CRYPTO_LIBRARY}")
     endif()
-    message(STATUS "[WinConveyoR] shipping OpenSSL runtime: ${OPENSSL_CRYPTO_DLLS}")
-    foreach(dll ${OPENSSL_CRYPTO_DLLS})
+    message(STATUS "[WinConveyoR] shipping OpenSSL runtime: ${OPENSSL_DLLS}")
+    foreach(dll ${OPENSSL_DLLS})
         add_custom_command(TARGET dist POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E make_directory "${DIST_DIR}/lib"
             COMMAND ${CMAKE_COMMAND} -E copy_if_different "${dll}" "${DIST_DIR}/lib/"

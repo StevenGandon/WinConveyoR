@@ -2,10 +2,9 @@
 
 #include <errno.h>
 
-static const char * const vm_xml_files[] = {
+static const char *const vm_xml_files[] = {
     "instructions_v0.xml",
-    NULL
-};
+    NULL};
 
 struct _wizard_vm_s *wizard_vm_init(const char *instructions_dir)
 {
@@ -25,12 +24,13 @@ struct _wizard_vm_s *wizard_vm_init(const char *instructions_dir)
     vm->iset_count = 0;
     vm->var_count = 0;
     vm->error[0] = '\0';
+    vm->integration = NULL;
 
     for (i = 0; vm_xml_files[i] != NULL; i++) {
-        snprintf(path, sizeof(path), "%s/%s", instructions_dir,
-                 vm_xml_files[i]);
+        if ((size_t)snprintf(path, sizeof(path), "%s/%s", instructions_dir, vm_xml_files[i]) >= sizeof(path))
+            continue;
         new_isets = (struct vm_iset_s *)realloc(vm->isets,
-                        (vm->iset_count + 1) * sizeof(struct vm_iset_s));
+                                                (vm->iset_count + 1) * sizeof(struct vm_iset_s));
         if (!new_isets)
             continue;
         vm->isets = new_isets;
@@ -137,13 +137,16 @@ static int vm_run_section(struct _wizard_vm_s *vm,
         ip += 2;
 
         def = vm_find_op(iset, opcode);
-        if (!def)
+        if (!def) {
+            (void)snprintf(vm->error, sizeof(vm->error),
+                           "unknown instruction %u: the package needs a newer WinConveyoR", opcode);
             return (-1);
+        }
 
         args = NULL;
         if (def->arg_count > 0) {
             args = (struct vm_arg_value *)malloc(
-                       def->arg_count * sizeof(*args));
+                def->arg_count * sizeof(*args));
             if (!args)
                 return (-1);
             memset(args, 0, def->arg_count * sizeof(*args));
@@ -151,7 +154,8 @@ static int vm_run_section(struct _wizard_vm_s *vm,
 
         for (i = 0; i < def->arg_count; i++) {
             if (vm_decode_arg(ctx, data, size, &ip,
-                              def->args[i].type, &args[i]) != 0) {
+                              def->args[i].type, &args[i])
+                != 0) {
                 vm_free_args(args, i);
                 (void)free(args);
                 return (-1);
@@ -166,21 +170,27 @@ static int vm_run_section(struct _wizard_vm_s *vm,
 
         handler = vm_find_handler(iset->version, def->name);
         errno = 0;
-        ret = handler ? handler(args, def->arg_count) : -1;
+        ret = handler ? handler(vm, args, def->arg_count) : -1;
 
         vm_free_args(args, def->arg_count);
         (void)free(args);
 
         if (ret != 0) {
             if (errno != 0)
-                snprintf(vm->error, sizeof(vm->error), "instruction '%s' failed: %s", def->name, strerror(errno));
+                (void)snprintf(vm->error, sizeof(vm->error), "instruction '%s' failed: %s", def->name, strerror(errno));
             else
-                snprintf(vm->error, sizeof(vm->error), "instruction '%s' failed", def->name);
+                (void)snprintf(vm->error, sizeof(vm->error), "instruction '%s' failed", def->name);
             return (-1);
         }
     }
 
     return (0);
+}
+
+void wizard_vm_set_integration(struct _wizard_vm_s *vm, const struct integration_ctx_s *ctx)
+{
+    if (vm)
+        vm->integration = ctx;
 }
 
 int wizard_vm_exec(struct _wizard_vm_s *vm,
@@ -203,11 +213,11 @@ int wizard_vm_exec(struct _wizard_vm_s *vm,
 static const char *vm_type_name(struct vm_arg_type type)
 {
     switch (type.base) {
-        case VM_BASE_STR:  return (type.is_array ? "str[]"  : "str");
-        case VM_BASE_U8:   return (type.is_array ? "u8[]"   : "u8");
-        case VM_BASE_U16:  return (type.is_array ? "u16[]"  : "u16");
-        case VM_BASE_U32:  return (type.is_array ? "u32[]"  : "u32");
-        case VM_BASE_U64:  return (type.is_array ? "u64[]"  : "u64");
+        case VM_BASE_STR: return (type.is_array ? "str[]" : "str");
+        case VM_BASE_U8:  return (type.is_array ? "u8[]" : "u8");
+        case VM_BASE_U16: return (type.is_array ? "u16[]" : "u16");
+        case VM_BASE_U32: return (type.is_array ? "u32[]" : "u32");
+        case VM_BASE_U64: return (type.is_array ? "u64[]" : "u64");
     }
     return ("?");
 }
@@ -330,7 +340,7 @@ int wizard_vm_disasm(struct _wizard_vm_s *vm,
         args = NULL;
         if (def->arg_count > 0) {
             args = (struct vm_arg_value *)malloc(
-                       def->arg_count * sizeof(*args));
+                def->arg_count * sizeof(*args));
             if (!args)
                 return (-1);
             memset(args, 0, def->arg_count * sizeof(*args));
@@ -338,7 +348,8 @@ int wizard_vm_disasm(struct _wizard_vm_s *vm,
 
         for (i = 0; i < def->arg_count; i++) {
             if (vm_decode_arg(ctx, data, size, &ip,
-                              def->args[i].type, &args[i]) != 0) {
+                              def->args[i].type, &args[i])
+                != 0) {
                 vm_free_args(args, i);
                 (void)free(args);
                 return (-1);

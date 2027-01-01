@@ -5,6 +5,11 @@ on:
     branches:
       - dev
       - main
+  pull_request:
+    branches:
+      - dev
+      - main
+  workflow_dispatch: # any branch, for example one whose pull request does not target main yet
 
 permissions:
   contents: read
@@ -81,6 +86,7 @@ jobs:
             "$DIST/bin/wcrmirror" \
             "$DIST/bin/wcrpackager" \
             "$DIST/bin/wcrgenkey" \
+            "$DIST/bin/wcrgencert" \
             "$DIST/bin/header_gen"; do
             if [ ! -f "$f" ]; then
               echo "::error::Missing build output: $f"
@@ -96,12 +102,12 @@ jobs:
           exit "$STATUS"
 
       - name: Upload build artifacts
-        if: github.event_name == 'push'
         uses: actions/upload-artifact@v4
         with:
           name: dist-linux-amd64
           path: dist/linux-amd64
           if-no-files-found: error
+          retention-days: 5
 
   build-macos-arm64:
     runs-on: macos-latest
@@ -168,6 +174,7 @@ jobs:
             "$DIST/bin/wcrmirror" \
             "$DIST/bin/wcrpackager" \
             "$DIST/bin/wcrgenkey" \
+            "$DIST/bin/wcrgencert" \
             "$DIST/bin/header_gen"; do
             if [ ! -f "$f" ]; then
               echo "::error::Missing build output: $f"
@@ -183,12 +190,12 @@ jobs:
           exit "$STATUS"
 
       - name: Upload build artifacts
-        if: github.event_name == 'push'
         uses: actions/upload-artifact@v4
         with:
           name: dist-macos-arm64
           path: dist/macos-arm64
           if-no-files-found: error
+          retention-days: 5
 
   build-windows-amd64:
     runs-on: windows-2022
@@ -229,7 +236,7 @@ jobs:
           MSYSTEM: MINGW64
         run: |
           C:\msys64\usr\bin\bash.exe -lc "pacman -Syu --noconfirm" | Out-Null
-          C:\msys64\usr\bin\bash.exe -lc "pacman -Syu --noconfirm && pacman -S --noconfirm mingw-w64-x86_64-toolchain base-devel mingw-w64-x86_64-openssl"
+          C:\msys64\usr\bin\bash.exe -lc "pacman -Syu --noconfirm && pacman -S --noconfirm mingw-w64-x86_64-toolchain mingw-w64-x86_64-make base-devel mingw-w64-x86_64-openssl"
           Copy-Item C:\msys64\mingw64\bin\windres.exe C:\msys64\mingw64\bin\x86_64-w64-mingw32-windres.exe
 
       - name: Build library
@@ -271,6 +278,7 @@ jobs:
             "$dist/bin/wcrmirror.exe",
             "$dist/bin/wcrpackager.exe",
             "$dist/bin/wcrgenkey.exe",
+            "$dist/bin/wcrgencert.exe",
             "$dist/bin/header_gen.exe"
           )
           $failed = $false
@@ -308,9 +316,222 @@ jobs:
           if ($failed) { exit 1 }
 
       - name: Upload build artifacts
-        if: github.event_name == 'push'
         uses: actions/upload-artifact@v4
         with:
           name: dist-windows-amd64
           path: dist/windows-amd64
           if-no-files-found: error
+          retention-days: 5
+
+  # The graphical interface with the wcr of this build, then started and driven for real.
+  package-gui:
+    needs: [build-linux-amd64, build-macos-arm64, build-windows-amd64]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, machine: linux-amd64, package: '*.AppImage', display: xvfb-run -a }
+          - { os: windows-2022, machine: windows-amd64, package: '*-setup.exe' }
+          - { os: macos-latest, machine: macos-arm64, package: '*.dmg' }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: gui
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: gui/package-lock.json
+
+      - name: Download the client
+        uses: actions/download-artifact@v4
+        with:
+          name: dist-${{ matrix.machine }}
+          path: dist/${{ matrix.machine }}
+
+      - name: Install the dependencies
+        run: npm ci
+
+      - name: Package the application
+        run: |
+          chmod +x ../dist/${{ matrix.machine }}/bin/*
+          npm run electron:build -- --publish never
+
+      - name: Install and uninstall a package with the application
+        timeout-minutes: 5
+        run: ${{ matrix.display }} npm run test:app
+
+      - name: Install the application with its installer, use it, uninstall it
+        if: matrix.machine == 'windows-amd64'
+        timeout-minutes: 8
+        shell: pwsh
+        run: |
+          $folder = "$env:LOCALAPPDATA\Programs\WinConveyoR"
+          $shortcut = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\WinConveyoR.lnk"
+          $setup = Get-Item dist-electron\*-setup.exe
+          $process = Start-Process $setup /S -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "the installer ended with $($process.ExitCode)" }
+          foreach ($file in "$folder\WinConveyoR.exe", "$folder\resources\bin\wcr.exe", $shortcut) {
+            if (-not (Test-Path $file)) { throw "$file is not installed" }
+          }
+
+          $env:WCR_GUI = "$folder\WinConveyoR.exe"
+          npm run test:app
+          if ($LASTEXITCODE -ne 0) { throw "the installed application does not work" }
+
+          # the uninstaller goes on in a copy of itself
+          Start-Process "$folder\Uninstall WinConveyoR.exe" "/currentuser", "/S" -Wait
+          for ($i = 0; $i -lt 60 -and ((Test-Path $folder) -or (Test-Path $shortcut)); $i++) { Start-Sleep 1 }
+          if ((Test-Path $folder) -or (Test-Path $shortcut)) { throw "the application is still there" }
+
+      - name: Keep the screenshot of a failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: failure-gui-${{ matrix.machine }}
+          path: gui/dist-electron/failure.png
+          if-no-files-found: ignore
+
+      - name: Upload the application
+        uses: actions/upload-artifact@v4
+        with:
+          name: gui-${{ matrix.machine }}
+          path: gui/dist-electron/${{ matrix.package }}
+          if-no-files-found: error
+          retention-days: 5
+
+  # The real client installs, runs and uninstalls packages of the source.
+  # The ones whose recipe changed, in several parts, and a few others in any case.
+  smoke-test:
+    needs: [build-linux-amd64, build-windows-amd64]
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [linux, windows]
+        part: [1/6, 2/6, 3/6, 4/6, 5/6, 6/6]
+        include:
+          - { platform: linux, os: ubuntu-24.04, dist: dist-linux-amd64, client: bin/wcr }
+          - { platform: windows, os: windows-2022, dist: dist-windows-amd64, client: bin/wcr.exe }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Download the client
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.dist }}
+          path: client
+
+      - name: Choose the packages
+        id: packages
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before || 'origin/main' }}
+        run: |
+          pip install -r hosting/mirror-server/requirements.txt
+          LIST="$(python hosting/source/wcrsource.py select "$BASE" --part ${{ matrix.part }})"
+          if [ "${{ matrix.part }}" = 1/6 ]; then LIST="cli-essentials nodejs cmake go neovim bat jq ripgrep temurin $LIST"; fi
+          echo "list=$LIST" >> "$GITHUB_OUTPUT"
+
+      - name: Build the source
+        if: steps.packages.outputs.list != ''
+        env:
+          LIST: ${{ steps.packages.outputs.list }}
+        run: |
+          python hosting/source/wcrsource.py build "$RUNNER_TEMP/mirror" $LIST --platform ${{ matrix.platform }}
+
+      - name: Install, run and uninstall the packages
+        if: steps.packages.outputs.list != ''
+        env:
+          LIST: ${{ steps.packages.outputs.list }}
+          CLIENT: client/${{ matrix.client }}
+        run: |
+          python -m http.server 8080 --directory "$RUNNER_TEMP/mirror" > "$RUNNER_TEMP/http.log" 2>&1 &
+          curl -sf --retry 10 --retry-connrefused --retry-delay 1 http://localhost:8080/pkgs.list > /dev/null
+          chmod +x "$CLIENT"
+          mkdir -p ~/.config/wcr
+          echo "source=http http://localhost:8080" > ~/.config/wcr/config     # not the public one
+          python hosting/source/smoke_test.py "$CLIENT" $LIST
+
+      - name: Integration tests with the built client
+        if: ${{ !cancelled() && matrix.part == '1/6' }}
+        run: |
+          DIST="${GITHUB_WORKSPACE//\\//}/client/bin"
+          chmod +x "$DIST"/*
+          pip install pytest pytest-xdist -r hosting/mirror-server/requirements.txt
+          export WCR_CLI="$DIST/${CLIENT##*/}" WCR_DAEMON="$DIST/wcr-daemon${CLIENT##*wcr}"
+          python -m pytest -n4 --dist loadgroup -rs tests/integration
+        env:
+          CLIENT: client/${{ matrix.client }}
+
+  # The release makes them again; here, to know before the merge that they still work.
+  installers-changed:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    outputs:
+      answer: ${{ steps.compare.outputs.answer }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Compare with the target branch
+        id: compare
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          answer=true
+          if git diff --quiet "$BASE...HEAD" -- installer scripts toolchain '**/CMakeLists.txt' hosting/mirror-server/requirements.txt \
+              .github/workflows/build.yaml .github/workflows/installers.yaml; then answer=false; fi
+          echo "answer=$answer" >> "$GITHUB_OUTPUT"
+
+  installers:
+    needs: [installers-changed, build-linux-amd64, build-macos-arm64, build-windows-amd64]
+    if: needs.installers-changed.outputs.answer == 'true'
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/installers.yaml
+    with:
+      version: 0.0.0
+      ref: ${{ github.sha }}
+      run-id: ${{ github.run_id }}
+
+  # the only one to require before a merge; the installers may have been skipped
+  all-builds:
+    if: always()
+    needs: [build-linux-amd64, build-macos-arm64, build-windows-amd64, package-gui, smoke-test, installers-changed, installers]
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check the other jobs
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+          CHANGED: ${{ needs.installers-changed.outputs.answer }}
+          INSTALLERS: ${{ needs.installers.result }}
+        run: |
+          echo "$RESULTS"
+          if [ "$CHANGED" = true ]; then test "$INSTALLERS" = success; fi
+          for result in $RESULTS; do
+            case "$result" in success|skipped) ;; *) exit 1 ;; esac
+          done

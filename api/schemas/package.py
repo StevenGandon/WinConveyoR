@@ -1,15 +1,16 @@
 import datetime as _dt
-from typing import List, Optional
+
 from pydantic import BaseModel
+
 
 class PackageOut(BaseModel):
     id: int
     name: str
     version: str
-    description: Optional[str]
+    description: str | None
     arch: str
     machine: str
-    depends: List[str]
+    depends: list[str]
     kind: str
     owner_id: int
     archive_filename: str

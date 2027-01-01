@@ -15,6 +15,7 @@ interface InstallOptionsDialogProps {
   onLoadOptions: (procedure?: string) => Promise<PackageOption[] | null>;
 }
 
+const DEFAULT_PREFIX = window.electronAPI?.machine === 'windows' ? '%LOCALAPPDATA%\\Programs' : '~/.local';
 const MODE_PATTERN = /^[0-7]{1,4}$/;
 
 // same rules as the lib (wizard_options.c), checked before launching the install
@@ -74,7 +75,7 @@ const InstallOptionsDialog: React.FC<InstallOptionsDialogProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={onCancel}>
-      <div className="w-full max-w-lg" onClick={(e) => e.stopPropagation()}>
+      <div role="dialog" aria-label={`Install ${packageName}`} className="w-full max-w-lg" onClick={(e) => e.stopPropagation()}>
         <Card className="p-5 space-y-4">
           <div className="flex items-center space-x-2">
             <Settings2 size={18} className="text-wc-accent dark:text-wc-accent-bright" />
@@ -86,7 +87,7 @@ const InstallOptionsDialog: React.FC<InstallOptionsDialogProps> = ({
           <Input
             fullWidth
             label="Install prefix"
-            placeholder="Default (~/.local)"
+            placeholder={`Default (${DEFAULT_PREFIX})`}
             value={prefix}
             onChange={(e) => setPrefix(e.target.value)}
           />

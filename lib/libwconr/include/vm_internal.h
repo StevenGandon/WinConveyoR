@@ -16,6 +16,7 @@
  */
 
 #include "wizard_private.h"
+#include "integration.h"
 
 /* ── Argument type system ────────────────────────────────────────────────── */
 
@@ -82,12 +83,13 @@ struct vm_arg_value {
  * Each opcode is mapped to a handler of this type. The handler receives the
  * fully decoded argument array and must not retain any pointer after returning.
  *
+ * @param[in] vm     Running VM (gives access to the package being installed).
  * @param[in] args   Array of @p count decoded argument values.
  * @param[in] count  Number of elements in @p args.
  * @return 0 on success, -1 on any failure. A non-zero return aborts execution
  *         of the current section.
  */
-typedef int (*vm_handler_t)(struct vm_arg_value *args, uint32_t count);
+typedef int (*vm_handler_t)(struct _wizard_vm_s *vm, struct vm_arg_value *args, uint32_t count);
 
 /* ── Handler registry ────────────────────────────────────────────────────── */
 
@@ -189,6 +191,7 @@ struct _wizard_vm_s {
     struct vm_var_s   vars[VM_MAX_VARS];    /**< Variables available for @c ${VAR} expansion. */
     uint32_t          var_count;    /**< Number of variables in @p vars. */
     char              error[VM_ERROR_SIZE]; /**< Last error message (empty if none). */
+    const struct integration_ctx_s *integration; /**< Package the system changes belong to, NULL if none. */
 };
 
 /* ── vm_parse.c ──────────────────────────────────────────────────────────── */

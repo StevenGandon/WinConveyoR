@@ -1,143 +1,219 @@
 ---
-- hosts: servers
+# Installs or updates the package source server. Can be run again at any time:
+# published packages, keys and passwords already on the server are kept.
+#
+#   ansible-playbook -i inventory.ini deploy.yml -e built_source=/path/to/built/mirror
+#
+# Variables: group_vars/all/defaults.yml, overridden by group_vars/all/local.yml (ignored by
+# git) or by the environment (CI).
+- name: Deploy the WinConveyoR package source
+  hosts: all
   become: true
 
-  vars:
-    deploy_path: /opt/abstract-api
+  pre_tasks:
+    - name: Check the secrets
+      ansible.builtin.assert:
+        that:
+          - wcr_password | length >= 12
+          - wcr_rsa_pass | length >= 12
+          - not (hub_enabled | bool) or (postgres_password | length >= 12 and api_secret_key | length >= 32)
+        fail_msg: >-
+          wcr_password and wcr_rsa_pass need 12 characters or more. With hub_enabled,
+          postgres_password needs 12 and api_secret_key 32.
+        quiet: true
+
+    - name: Check the settings of a private source
+      ansible.builtin.assert:
+        that:
+          - https_certificate in ['public', 'own']
+          - https_clients in ['everyone', 'certificate']
+          - https_clients == 'everyone' or (domain | length > 0 and wcr_access | length >= 12)
+        fail_msg: >-
+          https_certificate is public or own, https_clients is everyone or certificate. Client
+          certificates need domain, and wcr_access (12 characters or more), or the same packages
+          would be open to all with the WCR protocol.
+        quiet: true
 
   tasks:
-    - name: Install prerequisites
-      apt:
-        name:
-          - ca-certificates
-          - curl
-          - gnupg
-        state: present
+    - name: Install the base packages
+      ansible.builtin.apt:
+        name: [ca-certificates, curl, python3-debian, rsync, ufw]
         update_cache: true
+        cache_valid_time: 3600
 
-    - name: Ensure keyrings dir exists
-      file:
-        path: /etc/apt/keyrings
-        state: directory
-        mode: '0755'
+    - name: Look for Docker Compose
+      ansible.builtin.command: docker compose version
+      register: compose
+      changed_when: false
+      failed_when: false
 
-    - name: Download Docker GPG key
-      get_url:
-        url: https://download.docker.com/linux/debian/gpg
-        dest: /etc/apt/keyrings/docker.gpg
-        mode: '0644'
-  
-    - name: Add Docker repository
-      shell: |
-        echo \
-          "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/debian \
-          $(. /etc/os-release && echo "$VERSION_CODENAME") stable" \
-          > /etc/apt/sources.list.d/docker.list
+    - name: Install Docker
+      when: compose.rc != 0
+      block:
+        - name: Download the Docker key
+          ansible.builtin.get_url:
+            url: "https://download.docker.com/linux/{{ ansible_facts['distribution'] | lower }}/gpg"
+            dest: /etc/apt/keyrings/docker.asc
+            mode: "0644"
 
-    - name: Update apt cache
-      apt:
-        update_cache: true
+        - name: Add the Docker repository
+          ansible.builtin.deb822_repository:
+            name: docker
+            uris: "https://download.docker.com/linux/{{ ansible_facts['distribution'] | lower }}"
+            suites: "{{ ansible_facts['distribution_release'] }}"
+            components: stable
+            architectures: "{{ 'arm64' if ansible_facts['architecture'] == 'aarch64' else 'amd64' }}"
+            signed_by: /etc/apt/keyrings/docker.asc
 
-    - name: Install Docker + Compose plugin
-      apt:
-        name:
-          - docker-ce
-          - docker-ce-cli
-          - containerd.io
-          - docker-compose-plugin
-        state: present
+        - name: Install Docker and Compose
+          ansible.builtin.apt:
+            name: [docker-ce, docker-ce-cli, containerd.io, docker-buildx-plugin, docker-compose-plugin]
+            update_cache: true
 
-    - name: Enable docker
-      service:
+    - name: Start Docker at boot
+      ansible.builtin.service:
         name: docker
         enabled: true
         state: started
 
-    - name: Install UFW
-      apt:
-        name: ufw
-        state: present
+    # the SSH rule comes first: enabling the firewall without it closes the server
+    - name: Open the ports
+      community.general.ufw:
+        rule: "{{ 'limit' if item | string == ssh_port | string else 'allow' }}"
+        port: "{{ item }}"
+        proto: tcp
+      loop: "{{ [ssh_port, custom_mirror_port] + http_ports + ([80, 443] if domain else []) + ([api_port] if hub_enabled | bool and not domain else []) }}"
+      vars:
+        http_ports: "{{ [] if private_source | bool else [http_mirror_port] }}"
 
-    - name: Set default UFW policies
-      ufw:
+    - name: Enable the firewall
+      community.general.ufw:
         state: enabled
-        policy: deny
+        default: deny
         direction: incoming
 
-    - name: Allow outgoing traffic
-      ufw:
-        direction: outgoing
-        policy: allow
+    - name: Create the account that owns the source
+      ansible.builtin.user:
+        name: winconveyor
+        uid: "{{ mirror_uid }}"
+        system: true
+        create_home: false
+        shell: /usr/sbin/nologin
 
-    - name: Allow SSH
-      ufw:
-        rule: allow
-        port: 22
-        proto: tcp
-
-    - name: Allow FastAPI
-      ufw:
-        rule: allow
-        port: 8000
-        proto: tcp
-
-    - name: Allow HTTP mirror
-      ufw:
-        rule: allow
-        port: "{{ http_mirror_port }}"
-        proto: tcp
-
-    - name: Allow custom server
-      ufw:
-        rule: allow
-        port: "{{ custom_mirror_port }}"
-        proto: tcp
-
-    - name: Ensure Docker UFW compatibility
-      apt:
-        name: iptables
-        state: present
-
-    - name: Restrict Docker network behavior
-      copy:
-        dest: /etc/docker/daemon.json
-        content: |
-          {
-            "iptables": true,
-            "ip-masq": true
-          }
-  
-    - name: Restart Docker
-      service:
-        name: docker
-        state: restarted
-
-    - name: Create deployment directory
-      file:
-        path: "{{ deploy_path }}"
+    - name: Create the directories
+      ansible.builtin.file:
+        path: "{{ deploy_path }}/{{ item.name }}"
         state: directory
+        owner: "{{ item.owner }}"
+        group: "{{ item.owner }}"
+        mode: "{{ item.mode }}"
+      loop:
+        - { name: app, owner: root, mode: "0755" }
+        - { name: app/hosting, owner: root, mode: "0755" }
+        - { name: app/assets, owner: root, mode: "0755" }
+        - { name: incoming, owner: root, mode: "0755" }
+        - { name: mirror, owner: winconveyor, mode: "0755" }
+        - { name: keys, owner: winconveyor, mode: "0700" }
 
-    - name: Checkout repository
-      git:
-        repo: "https://github.com/StevenGandon/WinConveyoR.git"
-        dest: "{{ deploy_path }}"
-        version: dev
-        update: yes
-        force: yes
+    - name: Copy the server files
+      ansible.posix.synchronize:
+        src: "{{ repository }}/{{ item }}/"
+        dest: "{{ deploy_path }}/app/{{ item }}/"
+        delete: true
+        rsync_opts:
+          - "--exclude=.env"
+          - "--exclude=server.env"
+          - "--exclude=.cache"
+          - "--exclude=__pycache__"
+          - "--exclude=/mirror"
+          - "--exclude=/keys"
+          - "--chown=root:root"
+      loop: [hosting, assets/wizard, api]
 
-    - name: Generate env
-      template:
-        src: templates/.env.j2
-        dest: "{{ deploy_path }}/.env"
+    - name: Write the settings
+      ansible.builtin.template:
+        src: "{{ item.src }}"
+        dest: "{{ deploy_path }}/app/hosting/{{ item.dest }}"
+        owner: root
+        group: root
+        mode: "0600"
+      loop:
+        - { src: env.j2, dest: .env }
+        - { src: server.env.j2, dest: server.env }
+      no_log: true
 
-    - name: Generate compose file
-      template:
-        src: templates/docker-compose.yml.j2
-        dest: "{{ deploy_path }}/docker-compose.yml"
+    - name: Build the images
+      ansible.builtin.command: docker compose build --pull
+      args:
+        chdir: "{{ deploy_path }}/app/hosting"
+      changed_when: true
 
-    - name: Build and start containers
-      community.docker.docker_compose_v2:
-        project_src: "{{ deploy_path }}"
-        pull: always
-        build: always
-        state: present
+    - name: Generate the keys of the WCR protocol
+      ansible.builtin.command: >-
+        docker compose run --rm --no-deps -v {{ deploy_path }}/keys:/keys -w /keys
+        custom-server sh -c 'wcrgenkey "$WCR_RSA_PASS"'
+      args:
+        chdir: "{{ deploy_path }}/app/hosting"
+        expand_argument_vars: false # the password is the one of the container
+        creates: "{{ deploy_path }}/keys/private.pem"
+
+    - name: Create the certificate of the HTTPS server
+      when: domain | length > 0 and (https_certificate == 'own' or https_clients == 'certificate')
+      ansible.builtin.command: >-
+        docker compose run --rm --no-deps -v {{ deploy_path }}/keys:/keys
+        custom-server wcrgencert server {{ domain | quote }} --folder /keys/https
+      args:
+        chdir: "{{ deploy_path }}/app/hosting"
+        creates: "{{ deploy_path }}/keys/https/server.pem"
+
+    - name: Publish the packages
+      when: built_source | length > 0
+      block:
+        - name: Send the built packages
+          ansible.posix.synchronize:
+            src: "{{ built_source }}/"
+            dest: "{{ deploy_path }}/incoming/"
+            delete: true
+            compress: false
+            rsync_opts: ["--chmod=D755,F644", "--chown=root:root"]
+
+        - name: Add the new ones to the source
+          ansible.builtin.command: >-
+            docker compose run --rm --no-deps -v {{ deploy_path }}/incoming:/incoming:ro
+            custom-server wcrsource publish /incoming /mnt/mirror
+          args:
+            chdir: "{{ deploy_path }}/app/hosting"
+          register: publication
+          changed_when: "'nothing to publish' not in publication.stdout"
+
+    - name: Publish the public key
+      ansible.builtin.copy:
+        src: "{{ deploy_path }}/keys/public.pem"
+        dest: "{{ deploy_path }}/mirror/server_pubkey.pem"
+        remote_src: true
+        owner: winconveyor
+        group: winconveyor
+        mode: "0644"
+
+    - name: Start the services
+      ansible.builtin.command: docker compose up --detach --remove-orphans --wait --wait-timeout 180
+      args:
+        chdir: "{{ deploy_path }}/app/hosting"
+      changed_when: true
+
+    - name: Check that the source answers
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ http_mirror_port }}/pkgs.list"
+        url_username: "{{ 'wcr' if wcr_access else omit }}"
+        url_password: "{{ wcr_access if wcr_access else omit }}"
+        force_basic_auth: "{{ wcr_access | length > 0 }}"
+        return_content: true
+      register: listing
+      retries: 5
+      delay: 3
+      until: listing.status == 200 and listing.content | length > 0
+
+    - name: Show the publication
+      when: publication is defined and publication.stdout is defined
+      ansible.builtin.debug:
+        msg: "{{ publication.stdout_lines }}"

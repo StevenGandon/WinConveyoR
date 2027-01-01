@@ -15,9 +15,27 @@ if (sys.platform.startswith("win")):
         return (None)
 else:
     from os import read
-    from tty import setcbreak, setraw
-    from termios import tcsetattr, tcgetattr, TCSADRAIN, TCSAFLUSH, BRKINT, ICRNL, INPCK, ISTRIP, IXON, OPOST, CSIZE, PARENB, CS8, ECHO, ICANON, IEXTEN, VMIN, VTIME
     from select import select
+    from termios import (
+        BRKINT,
+        CS8,
+        CSIZE,
+        ECHO,
+        ICANON,
+        ICRNL,
+        IEXTEN,
+        INPCK,
+        ISTRIP,
+        IXON,
+        PARENB,
+        TCSADRAIN,
+        TCSAFLUSH,
+        VMIN,
+        VTIME,
+        tcgetattr,
+        tcsetattr,
+    )
+    from tty import setcbreak
 
     IFLAG = 0
     OFLAG = 1
@@ -60,5 +78,5 @@ else:
         for item in rlist:
             if (item == sys.stdin.fileno()):
                 return read(sys.stdin.fileno(), 1)
-        
+
         return (None)

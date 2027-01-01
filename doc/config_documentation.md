@@ -1,288 +1,167 @@
-# Configuration d'un paquet — `config.yaml`
+# Package configuration: `config.yaml`
 
-Un fichier `config.yaml` décrit comment compiler, installer, désinstaller et purger un paquet.
-Il est analysé par `YAMLConfigReader` et compilé en binaire `.WIZARD`.
+A `config.yaml` file describes a package and what to do when it is installed, uninstalled or
+purged. `YAMLConfigReader` (`hosting/mirror-server/src/builder/config`) checks it, then compiles
+it into a [`.WIZARD`](wizard_file_format.md) file.
 
----
+This page is the reference. To learn by example, read
+[Create a package](user/create-a-package.md).
 
-## Structure globale
+- [Structure](#structure)
+- [`metadata`](#metadata)
+- [`options`](#options)
+- [Jobs](#jobs)
+- [`when`: one step for one system](#when-one-step-for-one-system)
+- [Steps](#steps)
+- [Variables](#variables)
+- [Errors](#errors)
 
-Tout fichier de configuration doit commencer par la clé racine `wizard`.
+## Structure
 
 ```yaml
 wizard:
   version: 1
-  metadata: ...
-  build: ...
-  install: ...
-  uninstall: ...
-  purge: ...
+  metadata: { name: hello, version: "1.0.0" }
+  options: []
+  install:
+    steps: []
+  uninstall:
+    steps: []
+  purge:
+    steps: []
 ```
 
-| Clé | Obligatoire | Description |
-|---|---|---|
-| `version` | Non (défaut `1`) | Version du format de configuration. Doit être un entier, actuellement entre `1` et `1`. |
-| `metadata` | Non | Identité du paquet et plateforme cible. |
-| `build` | Non | Étapes de compilation depuis les sources. |
-| `install` | Non | Étapes d'installation sur le système. |
-| `uninstall` | Non | Étapes de suppression des fichiers installés. |
-| `purge` | Non | Étapes de suppression complète, y compris les données utilisateur. |
+Every key goes under `wizard`, and all of them are optional.
 
----
+| Key | Meaning |
+|-----|---------|
+| `version` | Version of this format, an integer. Only `1` exists. Without it, the compiler warns and uses the latest. |
+| `metadata` | Identity of the package |
+| `options` | Questions asked before the installation |
+| `install` | Steps of `wcr install` and `wcr upgrade` |
+| `uninstall` | Steps of `wcr uninstall`, `wcr purge` and `wcr upgrade` |
+| `purge` | Steps of `wcr purge`, after those of `uninstall` |
+| `build` | Compiled into the file, but no program runs it |
 
 ## `metadata`
 
-Décrit l'identité du paquet. Tous les champs sont optionnels et ont des valeurs par défaut.
+| Field | Type | Default | Meaning |
+|-------|------|---------|---------|
+| `name` | string | `new_package` | Name of the package |
+| `description` | string | `new package.` | One sentence |
+| `version` | string | `1.0.0` | Version. Put it in quotes, or YAML reads `1.0` as a number. |
+| `deps` | list | `[]` | Names of the packages needed |
+| `machine` | string | `any` | `any`, `windows`, `linux`, `macos` or `posix` |
+| `architecture` | string | `any` | `any`, `x64`, `arm64`... |
 
-```yaml
-metadata:
-  name: mon_paquet
-  description: "Une courte description"
-  version: "1.0.0"
-  deps:
-    - python
-    - make
-  machine: posix
-  architecture: any
-```
+The packager writes these fields in the `infos_...` file, not in the `.WIZARD` file.
 
-| Champ | Type | Défaut | Description |
-|---|---|---|---|
-| `name` | chaîne | `new_package` | Nom du paquet. Utilisé pour nommer les fichiers de sortie. |
-| `description` | chaîne | `new package.` | Description courte lisible par un humain. |
-| `version` | chaîne | `1.0.0` | Version du paquet. |
-| `deps` | liste de chaînes | `[]` | Noms des paquets dont celui-ci dépend. |
-| `machine` | chaîne | `any` | Famille d'OS cible. Valeurs acceptées : `posix`, `linux`, `windows`, `macos`, `any`. |
-| `architecture` | chaîne | `any` | Architecture CPU cible (ex. `x64`, `arm64`, `any`). |
+## `options`
 
----
+A list of questions. The answers become [variables](#variables).
 
-## Jobs — `build`, `install`, `uninstall`, `purge`
+| Field | Default | Meaning |
+|-------|---------|---------|
+| `name` | Required | Letters, digits and `_`, not starting with a digit. Unique. |
+| `type` | `string` | `string`, `path`, `user` (must exist on the computer) or `mode` (octal permissions) |
+| `prompt` | The name | Question shown to the user |
+| `default` | Empty | Answer used with `--yes`. It can contain variables. |
 
-Chaque job est optionnel. S'il est présent, il contient une liste `steps` et optionnellement un bloc `requires`.
+## Jobs
 
-```yaml
-build:
-  requires:
-    tools: [make, gcc]
-  steps:
-    - ...
-```
+`install`, `uninstall`, `purge` and `build` have the same fields:
 
-### `requires` (build uniquement)
+| Field | Meaning |
+|-------|---------|
+| `steps` | List of [steps](#steps), run in order. The first failure stops the job. |
+| `requires.tools` | List of the tools needed. For information only: nothing checks it. |
 
-| Champ | Type | Défaut | Description |
-|---|---|---|---|
-| `tools` | liste de chaînes | `[]` | Outils devant être disponibles pour exécuter ce job (informatif). |
-
-### `steps`
-
-Une liste d'objets étape. Chaque étape est un dictionnaire à clé unique : la clé est le nom de l'instruction, la valeur contient ses arguments.
-
-```yaml
-steps:
-  - mkdir:
-      path: build
-  - run:
-      tool: make
-      args:
-        - re
-```
-
-> Chaque étape peut déclarer un bloc `when` pour restreindre son exécution à une plateforme spécifique (voir ci-dessous).
-
----
-
-## `when` — condition de plateforme
-
-N'importe quelle étape peut déclarer un bloc `when`. Si omis, l'étape s'exécute sur toutes les plateformes (`any`).
+## `when`: one step for one system
 
 ```yaml
 - copy:
     when:
-      os: posix
-    from: mon_binaire
-    to: /usr/local/bin/mon_binaire
+      os: windows
+    from: hello.exe
+    to: ${MACHINE_BIN}/hello.exe
 ```
 
-| Champ | Valeurs | Description |
-|---|---|---|
-| `os` | `any`, `posix`, `linux`, `windows`, `macos` | Restreint cette étape à la famille d'OS indiquée. |
+| `when.os` | The step runs on |
+|-----------|------------------|
+| `any` (default) | Every system |
+| `windows` | Windows |
+| `linux` | Linux |
+| `macos` | macOS |
+| `posix` | Linux and macOS |
 
-Les étapes partageant la même valeur `os` sont compilées dans la même section `.WIZARD`.
-Les étapes avec `os: any` sont ajoutées à toutes les sections de plateforme, ou dans une section `any` dédiée si aucune étape spécifique à une plateforme n'existe.
+The compiler writes one complete section for each system named in the job. The client runs only
+the most precise section for its system. You do not have to think about it: the steps that apply
+to several systems are copied in each section, in the same order.
 
----
+## Steps
 
-## Instructions disponibles
+A step is a dictionary with exactly one key, the instruction. All the fields are strings, except
+where noted.
 
-### `mkdir` — créer un répertoire
+### Files
 
-Crée un répertoire au chemin indiqué. Ne fait rien s'il existe déjà.
+| Step | Fields | Effect |
+|------|--------|--------|
+| `mkdir` | `path` | Create a folder and its parents. No error if it exists. |
+| `rmdir` | `path` | Delete an empty folder |
+| `copy` | `from`, `to` | Copy a file. The destination folder must exist. |
+| `copy_tree` | `from`, `to` | Copy a folder and its content |
+| `move` | `from`, `to` | Move a file, on the same disk |
+| `move_tree` | `from`, `to` | Move a folder, on the same disk |
+| `remove` | `path` | Delete a file |
+| `remove_tree` | `path` | Delete a folder and its content |
+| `chmod` | `path`, `mode` (integer) | Set the permissions, for example `0755`. No quotes. |
+| `chmod_str` | `path`, `mode` | The same with a text, so `mode` can be a variable |
+| `chown` | `path`, `user` | Change the owner |
 
-```yaml
-- mkdir:
-    path: build
-```
+### Programs
 
-| Champ | Obligatoire | Description |
-|---|---|---|
-| `path` | Oui | Chemin du répertoire à créer. |
+| Step | Fields | Effect |
+|------|--------|--------|
+| `run` | `tool`, `args` (list, optional) | Run a program found in the `PATH`, without a shell |
 
----
+### System integration
 
-### `run` — exécuter un outil
+These steps belong in `install`. The library records what they did in a
+[journal](dev/libwconr.md#integration-journal) and undoes it at the uninstallation.
 
-Exécute un programme externe avec des arguments optionnels.
+| Step | Fields | Effect |
+|------|--------|--------|
+| `env` | `name`, `value` | Environment variable of the user |
+| `path_add` | `path` | Folder added to the `PATH` |
+| `registry` | `key`, `value`, `name` (default: empty), `type` (`string`, `expand` or `dword`) | Value in the Windows registry |
+| `shortcut` | `name`, `target`, `args`, `icon`, `location` (`start_menu` or `desktop`) | Shortcut. Only `name` and `target` are required. |
+| `service` | `name`, `command`, `description` (optional) | Service, started at once |
+| `watch` | `path`, `command` | Command run by `wcr-daemon` when the folder changes |
 
-```yaml
-- run:
-    tool: make
-    args:
-      - re
-```
+## Variables
 
-| Champ | Obligatoire | Description |
-|---|---|---|
-| `tool` | Oui | Nom ou chemin de l'exécutable (cherché dans le `PATH`). |
-| `args` | Non | Liste d'arguments passés à l'outil. |
+`${NAME}` is replaced when the step runs, in every string field.
 
----
+| Variable | Meaning |
+|----------|---------|
+| `${PREFIX}` | Installation folder |
+| `${MACHINE_BIN}`, `${MACHINE_LIB}`, `${MACHINE_INCLUDE}`, `${MACHINE_MAN}` | `bin`, `lib`, `include` and manual folders of the prefix |
+| `${PKG_NAME}`, `${PKG_VERSION}` | Identity of the package |
+| `${PKG_DIR}` | Folder where the files of the package are extracted |
+| `${USER}` | Current user |
+| `${<option>}` | Answer to an [option](#options) |
 
-### `copy` — copier un fichier
+A relative path starts in `${PKG_DIR}`.
 
-Copie un fichier d'un chemin vers un autre.
+## Errors
 
-```yaml
-- copy:
-    from: mon_binaire
-    to: /usr/local/bin/mon_binaire
-```
+The compiler reports all the problems, then stops. The most frequent:
 
-| Champ | Obligatoire | Description |
-|---|---|---|
-| `from` | Oui | Chemin source. |
-| `to` | Oui | Chemin de destination. |
-
----
-
-### `chmod` — modifier les permissions d'un fichier
-
-Définit les permissions d'un fichier. La valeur est un entier octal.
-
-```yaml
-- chmod:
-    path: /usr/local/bin/mon_binaire
-    mode: 0755
-```
-
-| Champ | Obligatoire | Description |
-|---|---|---|
-| `path` | Oui | Chemin du fichier. |
-| `mode` | Oui | Bits de permission en octal (ex. `0755`, `0644`). |
-
----
-
-### `remove` — supprimer un fichier
-
-Supprime un fichier unique.
-
-```yaml
-- remove:
-    path: /usr/local/bin/mon_binaire
-```
-
-| Champ | Obligatoire | Description |
-|---|---|---|
-| `path` | Oui | Chemin du fichier à supprimer. Supporte l'expansion `${VAR}`. |
-
----
-
-### `remove_tree` — supprimer un répertoire récursivement
-
-Supprime un répertoire et tout son contenu.
-
-```yaml
-- remove_tree:
-    path: /var/mon_paquet
-```
-
-| Champ | Obligatoire | Description |
-|---|---|---|
-| `path` | Oui | Chemin du répertoire à supprimer récursivement. Supporte l'expansion `${VAR}`. |
-
----
-
-## Expansion de variables d'environnement
-
-Les chaînes de chemin supportent la substitution `${VAR}`. Les variables suivantes sont disponibles à l'exécution :
-
-| Variable | Description |
-|---|---|
-| `${MACHINE_BIN}` | Répertoire des binaires de la plateforme (ex. `/usr/local/bin` sur POSIX). |
-| `${PREFIX}` | Préfixe d'installation (ex. `/usr/local`). |
-
----
-
-## Exemple complet
-
-```yaml
-wizard:
-  version: 1
-
-  metadata:
-    name: test_package
-    description: "A test package"
-    version: "1.0.0"
-    deps:
-      - python
-    machine: posix
-    architecture: any
-
-  build:
-    requires:
-      tools: [make, gcc]
-    steps:
-      - mkdir:
-          path: build
-      - run:
-          tool: make
-          args:
-            - re
-      - run:
-          tool: make
-          args:
-            - clean
-
-  install:
-    steps:
-      - copy:
-          when:
-            os: posix
-          from: test_package
-          to: ${MACHINE_BIN}/test_package
-      - chmod:
-          when:
-            os: posix
-          path: ${MACHINE_BIN}/test_package
-          mode: 0755
-
-  uninstall:
-    steps:
-      - remove:
-          path: "${MACHINE_BIN}/test_package"
-
-  purge:
-    steps:
-      - remove_tree:
-          path: "${PREFIX}/var/test_package"
-```
-
----
-
-## Notes et contraintes
-
-- Un objet étape doit avoir **exactement une** clé d'instruction au niveau supérieur. Plusieurs clés au même niveau provoquent une erreur de parsing.
-- `version` doit être un entier. Un champ `version` absent bascule sur la dernière version supportée avec un avertissement.
-- Les noms d'instructions inconnus (absents du XML de l'ensemble d'instructions chargé) provoquent une `ValueError` à la compilation.
-- Les valeurs de `when.os` hors de `[posix, linux, windows, macos, any]` sont acceptées par le parser mais peuvent ne produire aucune section de plateforme correspondante.
+| Message | Cause |
+|---------|-------|
+| `Missing configuration root 'wizard'` | The first key is not `wizard` |
+| `Invalid step ...` | Unknown instruction |
+| `Wrongly indented step` | Two instructions in the same list item |
+| `... is required` | A field is missing |
+| `when.os '...' should be one of ...` | Unknown system |

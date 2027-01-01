@@ -1,0 +1,23 @@
+name: uutils-coreutils
+description: "A cross-platform Rust reimplementation of GNU coreutils (binaries compiled with MSVC), with some options or behaviors potentially differing from GNU coreutils"
+homepage: https://uutils.org/coreutils/
+license: "MIT"
+
+layout: tree
+commands:
+  coreutils:
+    windows: "coreutils.exe"
+    linux: "coreutils"
+
+# arguments of the smoke test, [--version] by default
+test:
+  coreutils: ["--list"]
+
+urls:
+  windows: https://github.com/uutils/coreutils/releases/download/{version}/coreutils-{version}-x86_64-pc-windows-msvc.zip
+  linux: https://github.com/uutils/coreutils/releases/download/{version}/coreutils-{version}-x86_64-unknown-linux-musl.tar.gz
+
+versions:
+  "0.13.0":
+    windows: "a91c36e1abc911d47a835877f58bac9ac5ad00f01a1fb076d1012a2f39b4c8d0"
+    linux: "2f457e5cc3d29bf7b75de5bb2ef60dd6276d1df8b90694bd52b5ec818c738fa6"

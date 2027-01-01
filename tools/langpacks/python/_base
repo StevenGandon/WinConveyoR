@@ -3,6 +3,7 @@ from ctypes import c_byte as c_char
 from ctypes import c_ubyte as c_uchar
 from enum import Enum
 from sys import platform
+from typing import Any
 
 from ..dllloader import DLLoader, find_dll
 
@@ -20,8 +21,8 @@ class Mapper(object):
     def __init__(self, path: str = f"libwconr.{'dll' if platform.startswith('win') else ('dylib' if platform.startswith('darwin') else 'so')}") -> None:
         self.inited: bool = False
         self.base_dll_path: str = path
-        self.dll_location: str = None
-        self._dll: DLLoader = None
+        self.dll_location: str | None = None
+        self._dll: Any = None    # a DLLoader once init_mapper has run
 
     def __del__(self):
         self.inited = False
@@ -31,12 +32,12 @@ class Mapper(object):
         self._dll = None
 
     def init_mapper(self):
-        self.dll_location: str = self.base_dll_path # find_dll(self.base_dll_path, 'nt' if platform.startswith("win") else 'posix')
+        self.dll_location = self.base_dll_path # find_dll(self.base_dll_path, 'nt' if platform.startswith("win") else 'posix')
 
         if (not self.dll_location):
             raise OSError(f"DLL {self.base_dll_path} not found in any $PATH or registered path via `add_dll_registry_path` nor cwd and cwd/lib.")
 
-        self._dll: DLLoader = DLLoader(self.dll_location)
+        self._dll = DLLoader(self.dll_location)
         self.inited: bool = True
 
         self.map_functions()

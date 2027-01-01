@@ -1,6 +1,5 @@
-from .security import PrivateSecurityKey
 
-class Message(object):
+class Message:
     MAGIC = 0xffc407ec
     PRIVATE_KEY = None
     PUBLIC_KEY = None
@@ -35,4 +34,4 @@ class Message(object):
 
 
         return bytes(buffer)
-        
+

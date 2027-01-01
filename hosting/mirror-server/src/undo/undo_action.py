@@ -1,4 +1,4 @@
-class UndoAction(object):
+class UndoAction:
     def __init__(self, name="generic_action"):
         self.name = name
 
@@ -21,7 +21,7 @@ class UndoAction(object):
         for item in self.do:
             item.redo()
 
-class UndoStepPop(object):
+class UndoStepPop:
     def __init__(self, src, e, idx=-1):
         self._src = src
         self._e = e
@@ -48,7 +48,7 @@ class UndoStepPop(object):
         self._e = self._src.pop(self._idx)
 
 
-class UndoStepInsert(object):
+class UndoStepInsert:
     def __init__(self, src, idx=-1):
         self._src = src
         self._e_id = id(src[idx])
@@ -73,7 +73,7 @@ class UndoStepInsert(object):
         self._prev = None
 
 
-class UndoStepSetItem(object):
+class UndoStepSetItem:
     def __init__(self, src, k=-1):
         self._src = src
         self._k = k
@@ -87,7 +87,7 @@ class UndoStepSetItem(object):
         self._src[self._k] = self._new
 
 
-class UndoStepSetAttr(object):
+class UndoStepSetAttr:
     def __init__(self, obj, attr, prev):
         self._obj = obj
         self._attr = attr
@@ -101,7 +101,7 @@ class UndoStepSetAttr(object):
         setattr(self._obj, self._attr, self._new)
 
 
-class UndoStepDelItem(object):
+class UndoStepDelItem:
     def __init__(self, e, src, k=-1):
         self._src = src
         self._e = e

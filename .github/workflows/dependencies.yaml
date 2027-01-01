@@ -1,0 +1,42 @@
+# Known vulnerabilities of what the project ships: every week, and when a dependency changes.
+name: dependencies
+
+on:
+  schedule:
+    - cron: '30 5 * * 1'
+  workflow_dispatch:
+  pull_request:
+    branches:
+      - dev
+      - main
+    paths:
+      - '**/requirements.txt'
+      - gui/package-lock.json
+      - .github/workflows/dependencies.yaml
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Python
+        run: |
+          pip install pip-audit
+          pip-audit -r api/requirements.txt
+          pip-audit -r hosting/mirror-server/requirements.txt
+
+      - name: Graphical interface
+        if: ${{ !cancelled() }}
+        working-directory: gui
+        run: npm audit --omit=dev

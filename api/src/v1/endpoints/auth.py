@@ -1,9 +1,12 @@
-from fastapi import APIRouter, Depends, HTTPException, status, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
-from api.src.v1.deps import get_db, limiter
+
+from api.core.rate_limiter import limiter
+from api.core.security import create_access_token, hash_password, verify_password
 from api.db.models.user import User
-from api.schemas.user import UserRegister, UserLogin, UserOut, TokenOut
-from api.core.security import hash_password, verify_password, create_access_token
+from api.schemas.user import TokenOut, UserLogin, UserOut, UserRegister
+from api.src.v1.deps import get_db
 
 router = APIRouter()
 
@@ -22,7 +25,11 @@ def register(request: Request, body: UserRegister, db: Session = Depends(get_db)
         full_name=body.full_name,
     )
     db.add(user)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:      # the same name registered at the same moment
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Email or username already taken") from None
     db.refresh(user)
     return user
 

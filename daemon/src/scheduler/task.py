@@ -1,11 +1,10 @@
-from .pool import Pool, get_default_pool
-from .job import Job
-
 from uuid import uuid4
 
-import sys
+from .job import Job
+from .pool import Pool, get_default_pool
 
-class TextIOLocal(object):
+
+class TextIOLocal:
     def __init__(self, encoding = "utf-8", errors = "strict") -> None:
         self.closed: bool = False
         self.buffer: bytearray = bytearray()
@@ -39,7 +38,7 @@ class TextIOLocal(object):
     def read(self, size: int = -1) -> str:
         if (len(self.buffer)):
             self.flush()
-    
+
         value = bytes(self.file).decode(self.encoding, errors=self.errors)
 
         return value if size == -1 else value[:size]
@@ -49,20 +48,19 @@ class TextIOLocal(object):
 
         if ('\n' in s):
             self.flush()
+        return (len(s))
 
     def flush(self) -> None:
         self.file.extend(bytes(self.buffer))
         self.buffer = bytearray()
 
-class Task(object):
+class Task:
     def __init__(self, task_callback = print, name: str = None, pool: Pool = None, max_instances: int = -1):
         self.pool = (pool if pool else get_default_pool())
         self.callback = task_callback
         self.name = (name if name else f"task@{hex(id(self))}")
-        self.instance_idx = {}
+        self.instance_idx: dict = {}
         self.max_instances = max_instances
-
-        self.local_socket = TextIOLocal()
 
         self.logs: list = []
 
@@ -71,18 +69,14 @@ class Task(object):
 
         del self.instance_idx[instance_id]
 
-    def _start_task_instance(self, cout: list, instance_id: int):
+    def _start_task_instance(self, cout: list):
+        output = TextIOLocal()
+
         try:
-            self.local_socket.write(f"instance#{instance_id} started.\n")
-
-            self.callback(self.local_socket)
-
-            self.local_socket.write(f"instance#{instance_id} stopped.\n")
+            self.callback(output)
         except Exception as e:
-            self.local_socket.write(f"instance#{instance_id} crashed - {str(e)}.\n")
-
-        for item in self.local_socket.read().replace('\r\n', '\n').split('\n'):
-            cout.append(f"{item}\n")
+            output.write(f"{self.name} crashed: {type(e).__name__}: {e}\n")
+        cout.append(output.read().replace('\r\n', '\n'))
 
     def run(self):
         if (self.max_instances != -1 and len(self.instance_idx) >= self.max_instances):
@@ -90,17 +84,17 @@ class Task(object):
 
         instance_id = uuid4().int
         job: Job = Job(
-            callback=lambda cout, x=instance_id: self._start_task_instance(cout, x),
+            callback=self._start_task_instance,
             name=f"{self.name}#0~",
-            on_end=lambda cout, x=instance_id: self._end_task_instance(cout, x))        
+            on_end=lambda cout, x=instance_id: self._end_task_instance(cout, x))
         job.name = f"{self.name}#{job.id}"
 
         self.pool.add_job(job)
         self.instance_idx[instance_id] = job
 
-class TaskScheduler(object):
+class TaskScheduler:
     def __init__(self, tick_rate: int = 60):
-        self.tasks = []
+        self.tasks: list = []
         self.tick_rate = tick_rate
 
     def add_task(self, task: Task):

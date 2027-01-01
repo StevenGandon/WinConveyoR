@@ -58,6 +58,7 @@ int mock_connect(int sockfd, const struct sockaddr *addr, socklen_t addrlen);
 #define connect mock_connect
 #define wcr_send wcr_send_with_mock
 
+#include "../../../lib/libwconr/src/net_compat.c"
 #include "../../../lib/libwconr/src/wcr_client.c"
 
 #undef wcr_send
@@ -323,23 +324,23 @@ static struct sockaddr_in loopback_addr(int port)
     return addr;
 }
 
-Test(set_io_timeouts, fails_when_rcvtimeo_cannot_be_set)
+Test(net_set_timeouts, fails_when_rcvtimeo_cannot_be_set)
 {
     int fd = socket(AF_INET, SOCK_STREAM, 0);
 
     cr_assert_geq(fd, 0);
     inject_fault(&setsockopt_fault, TEST_FIRST_CALL, -1, EINVAL);
-    cr_assert_eq(set_io_timeouts(fd), -1);
+    cr_assert_eq(net_set_timeouts(fd, TEST_IO_TIMEOUT_SEC), -1);
     close(fd);
 }
 
-Test(set_io_timeouts, fails_when_sndtimeo_cannot_be_set)
+Test(net_set_timeouts, fails_when_sndtimeo_cannot_be_set)
 {
     int fd = socket(AF_INET, SOCK_STREAM, 0);
 
     cr_assert_geq(fd, 0);
     inject_fault(&setsockopt_fault, TEST_SECOND_CALL, -1, EINVAL);
-    cr_assert_eq(set_io_timeouts(fd), -1);
+    cr_assert_eq(net_set_timeouts(fd, TEST_IO_TIMEOUT_SEC), -1);
     close(fd);
 }
 

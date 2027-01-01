@@ -1,1 +1,1 @@
-from .cli import CLI
+from .cli import CLI, EXIT_INTERRUPTED

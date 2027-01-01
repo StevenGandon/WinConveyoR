@@ -6,7 +6,7 @@ on:
       - dev
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: documentation
@@ -27,18 +27,6 @@ jobs:
 
       - name: Generate documentation
         run: doxygen doc/doxygen/doxydoc
-
-      - name: Commit generated pages
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add doc/
-          if git diff --cached --quiet; then
-            echo "No documentation changes to commit."
-          else
-            git commit -m "[AUTO] documentation generation"
-            git push
-          fi
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3

@@ -1,4 +1,5 @@
 #include "pkg_specifier.h"
+#include "str_utils.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -17,11 +18,17 @@ static char *extract_field(const char *start, const char *stops)
 
     {
         char *dup = malloc(len + 1);
-        if (!dup) return NULL;
+        if (!dup)
+            return NULL;
         memcpy(dup, start, len);
         dup[len] = '\0';
         return dup;
     }
+}
+
+static int is_optional_safe(const char *field)
+{
+    return (!field || is_safe_identifier(field));
 }
 
 int pkg_specifier_parse(const char *input, struct pkg_specifier *out)
@@ -69,6 +76,11 @@ int pkg_specifier_parse(const char *input, struct pkg_specifier *out)
         }
     }
 
+    if (!is_safe_identifier(out->name) || !is_optional_safe(out->version)
+        || !is_optional_safe(out->arch) || !is_optional_safe(out->machine)) {
+        pkg_specifier_free(out);
+        return (-1);
+    }
     return (0);
 }
 

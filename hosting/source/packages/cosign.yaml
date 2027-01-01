@@ -1,0 +1,22 @@
+name: cosign
+description: "Container Signing, Verification and Storage in an OCI registry"
+homepage: https://github.com/sigstore/cosign
+license: "Apache-2.0"
+license_url: https://raw.githubusercontent.com/sigstore/cosign/v{version}/LICENSE
+
+layout: bin
+commands:
+  - cosign
+
+# arguments of the smoke test, [--version] by default
+test:
+  cosign: [version]
+
+urls:
+  windows: https://github.com/sigstore/cosign/releases/download/v{version}/cosign-windows-amd64.exe
+  linux: https://github.com/sigstore/cosign/releases/download/v{version}/cosign-linux-amd64
+
+versions:
+  "3.1.7":
+    windows: "be12bfd0f59136ea1c044edbca976a15b448a931239c58e020edc90dd6721695"
+    linux: "51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe"

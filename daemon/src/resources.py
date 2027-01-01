@@ -1,6 +1,5 @@
-from os.path import dirname, abspath, join
-
 import sys
+from os.path import abspath, dirname, join
 
 # daemon/src -> repository root
 _REPO_ROOT = abspath(join(dirname(__file__), "..", ".."))
@@ -13,3 +12,11 @@ def get_resource(relative_path: str) -> str:
 
 def is_frozen() -> bool:
     return (bool(getattr(sys, "frozen", False)))
+
+
+def get_version() -> str:
+    try:
+        with open(get_resource("assets/VERSION")) as fp:
+            return (fp.read().strip())
+    except OSError:
+        return ("unknown")

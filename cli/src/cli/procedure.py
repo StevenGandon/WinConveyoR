@@ -1,38 +1,40 @@
-from os import environ
-from os.path import abspath, expanduser, isfile, dirname, join, realpath
-from shutil import which, rmtree
-from subprocess import run
+import sys
+from importlib import import_module
+from importlib.machinery import ModuleSpec
+from importlib.util import module_from_spec
+from os.path import abspath, expanduser, isdir, isfile, join
+from shutil import rmtree
 from tempfile import mkdtemp
 
-import sys
+from ..packaging import get_resource, is_frozen
 
 # F30: user procedure replacing the one of a package (wcr install <pkg> --procedure=<file>).
 # A .yaml/.yml uses the wcrpackager syntax (options:/install:/uninstall:, metadata optional)
-# and is compiled into a .WIZARD with `wcrpackager --wizard`; any other file is
-# expected to be an already compiled .WIZARD.
+# and is compiled into a .WIZARD; any other file must be an already compiled .WIZARD.
 
 YAML_EXTENSIONS = (".yaml", ".yml")
 COMPILED_NAME = "procedure.WIZARD"
-PACKAGER_ENV = "WCR_PACKAGER"
-PACKAGER_NAME = "wcrpackager"
-REPO_PACKAGER = join("hosting", "mirror-server", "wcrpackager.py")
+
+# sources of the packager: shipped inside the executable, or in the repository
+PACKAGER_BUNDLED = "packager"
+PACKAGER_REPOSITORY = join("hosting", "mirror-server", "src")
+PACKAGER_MODULE = "wcr_packager"
 
 
-def _find_packager() -> list:
-    # explicit path, then the repo next to this CLI (dev), then the installed tool
-    if (environ.get(PACKAGER_ENV)):
-        return ([sys.executable, environ[PACKAGER_ENV]])
+def _load_compiler():
+    """The packager is a package named `src`, like this CLI: load it under another name."""
+    root = get_resource(PACKAGER_BUNDLED if is_frozen() else PACKAGER_REPOSITORY)
 
-    repo_root = dirname(dirname(realpath(sys.argv[0])))
-    if (isfile(join(repo_root, REPO_PACKAGER))):
-        return ([sys.executable, join(repo_root, REPO_PACKAGER)])
+    if (PACKAGER_MODULE not in sys.modules):
+        if (not isdir(root)):
+            raise RuntimeError(f"packager sources not found in {root}")
+        spec = ModuleSpec(PACKAGER_MODULE, None, is_package=True)
+        spec.submodule_search_locations = [root]
+        sys.modules[PACKAGER_MODULE] = module_from_spec(spec)
+    return (import_module(f"{PACKAGER_MODULE}.builder"))
 
-    if (which(PACKAGER_NAME)):
-        return ([which(PACKAGER_NAME)])
-    return (None)
 
-
-class Procedure(object):
+class Procedure:
     """Resolves --procedure into a .WIZARD path; use as a context manager
     so the compiled file is removed afterwards."""
 
@@ -57,20 +59,12 @@ class Procedure(object):
         return (False)
 
     def _compile(self):
-        packager = _find_packager()
-
-        if (not packager):
-            self.error = f"cannot compile '{self.source}': {PACKAGER_NAME} not found (set {PACKAGER_ENV})."
-            return
-
         self._tmp_dir = mkdtemp(prefix="wcr-procedure-")
         output = join(self._tmp_dir, COMPILED_NAME)
-        # the packager loads its instruction sets relative to its own directory
-        result = run([*packager, "--wizard", self.source, output],
-                     cwd=dirname(packager[-1]), capture_output=True, text=True)
 
-        if (result.returncode != 0 or not isfile(output)):
-            details = (result.stdout + result.stderr).strip()
-            self.error = f"cannot compile '{self.source}':\n{details}"
+        try:
+            _load_compiler().compile_procedure(self.source, output)
+        except Exception as e:
+            self.error = f"cannot compile '{self.source}':\n{e}"
             return
         self.path = output

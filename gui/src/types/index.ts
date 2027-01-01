@@ -1,8 +1,8 @@
 export interface Package {
   name: string;
   version: string;
-  description?: string;
-  isInstalled: boolean;
+  spec: string;             // name:version, what the client expects
+  isDependency: boolean;
   isUpdatable: boolean;
   availableVersion?: string;
 }
@@ -17,4 +17,5 @@ export interface AppSettings {
   reduceMotion: boolean;
   enableKeyboardShortcuts: boolean;
   showOutputPage: boolean;
+  hubUrl: string;
 }

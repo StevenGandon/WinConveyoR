@@ -7,11 +7,13 @@ permission notices are reproduced below as their licenses require.
 
 | Component | Version | License | Shipped as |
 |-----------|---------|---------|------------|
-| curl (libcurl) | 8.11.1 | curl license (MIT/X derivative) | `lib/libcurl.*` |
+| curl (libcurl) | 8.24.0 | curl license (MIT/X derivative) | `lib/libcurl.*` |
 | cJSON | 1.7.18 | MIT | `lib/libcjson.*` |
 | libxml2 | 2.14.5 | MIT | `lib/libxml2.*` |
 | Python runtime and standard library | 3.12 | PSF-2.0 | packed into the executables by PyInstaller |
-| OpenSSL (via Python's `ssl` module) | 3.x | Apache-2.0 | packed into the executables by PyInstaller |
+| OpenSSL | 3.x or later | Apache-2.0 | `lib/libcrypto-*.dll` on Windows, packed into the executables by PyInstaller |
+| Electron, Chromium | see the application folder | MIT, BSD-3-Clause and others | graphical interface: `LICENSE.electron.txt` and `LICENSES.chromium.html` are next to the program |
+| React, Radix UI, Lucide, Sonner | see `gui/package-lock.json` | MIT, ISC | graphical interface |
 
 Full texts of the licenses that are not reproduced here:
 - PSF-2.0: <https://docs.python.org/3/license.html>
@@ -19,12 +21,12 @@ Full texts of the licenses that are not reproduced here:
 
 ---
 
-## curl 8.11.1
+## curl 8.24.0
 
 ```
 COPYRIGHT AND PERMISSION NOTICE
 
-Copyright (c) 1996 - 2024, Daniel Stenberg, <daniel@haxx.se>, and many
+Copyright (c) 1996 - 2026, Daniel Stenberg, <daniel@haxx.se>, and many
 contributors, see the THANKS file.
 
 All rights reserved.
