@@ -1,0 +1,98 @@
+# The WinConveyoR package source, over two protocols on the same files:
+#   http-server    static files, for any client          HTTP_MIRROR_PORT   (8080)
+#   custom-server  WCR protocol, also used to administer CUSTOM_MIRROR_PORT (1674)
+# Optional, with COMPOSE_PROFILES in .env:
+#   tls            HTTPS in front of http-server and of the hub, needs DOMAIN
+#   hub            community hub API and its database
+# First start: see hosting/README.md
+name: winconveyor
+
+services:
+  http-server:
+    build:
+      context: http
+    volumes:
+      - ${MIRROR_DIR:-./mirror-example}:/mnt/mirror:ro
+    # WCR_ACCESS, the access key of a private source, is asked here too
+    env_file:
+      - server.env
+    ports:
+      - "${HTTP_MIRROR_PORT:-8080}:80"
+    restart: unless-stopped
+
+  custom-server:
+    build:
+      context: ..
+      dockerfile: hosting/mirror-server/Dockerfile
+    user: "${MIRROR_UID:-1000}:${MIRROR_GID:-1000}"
+    volumes:
+      - ${MIRROR_DIR:-./mirror-example}:/mnt/mirror
+      - ${KEYS_DIR:-./keys}:/run/wcr:ro
+    ports:
+      - "${CUSTOM_MIRROR_PORT:-1674}:1674"
+    # WCR_PASSWORD is there: without the file the server would accept any administrator
+    env_file:
+      - server.env
+    restart: unless-stopped
+
+  https-server:
+    profiles: [tls]
+    image: caddy:2-alpine
+    command: caddy run --config /etc/caddy/Caddyfile --watch
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+      HTTPS_CERTIFICATE: ${HTTPS_CERTIFICATE:-public}
+      HTTPS_CLIENTS: ${HTTPS_CLIENTS:-everyone}
+    volumes:
+      - ./https:/etc/caddy:ro
+      - ${KEYS_DIR:-./keys}/https:/certificates:ro
+      - caddy-data:/data
+    ports:
+      - "80:80"
+      - "443:443"
+    restart: unless-stopped
+
+  hub-database:
+    profiles: [hub]
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: winconveyor
+      POSTGRES_USER: winconveyor
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+    volumes:
+      - hub-database:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U winconveyor"]
+      interval: 5s
+      retries: 20
+    restart: unless-stopped
+
+  hub-api:
+    profiles: [hub]
+    build:
+      context: ../api
+    environment:
+      DATABASE_URL: postgresql+psycopg2://winconveyor:${POSTGRES_PASSWORD:-}@hub-database:5432/winconveyor
+      SECRET_KEY: ${API_SECRET_KEY:-}
+      # behind https-server, the address of the client is the one it gives; the limits count by address
+      FORWARDED_ALLOW_IPS: ${HUB_PROXY:-127.0.0.1}
+    # an empty key would let anyone forge a login
+    command:
+      - sh
+      - -c
+      - |
+        test -n "$$SECRET_KEY" || { echo "API_SECRET_KEY is not set"; exit 1; }
+        exec uvicorn api.main:app --host 0.0.0.0 --port 8000
+    volumes:
+      - hub-storage:/app/api/storage
+    depends_on:
+      hub-database:
+        condition: service_healthy
+    ports:
+      - "${API_PORT:-8010}:8000"
+    restart: unless-stopped
+
+volumes:
+  caddy-data:
+  hub-database:
+  hub-storage:

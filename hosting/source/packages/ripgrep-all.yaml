@@ -1,0 +1,25 @@
+name: ripgrep-all
+description: "ripgrep-all: ripgrep, but also search in PDFs, E-Books, Office documents, zip, tar.gz, etc"
+homepage: https://github.com/phiresky/ripgrep-all
+license: "AGPL-3.0-or-later"
+
+layout: bin
+commands:
+  - rga
+  - rga-preproc
+
+depends:
+  - ripgrep
+
+# arguments of the smoke test, [--version] by default
+test:
+  rga-preproc: null
+
+urls:
+  windows: https://github.com/phiresky/ripgrep-all/releases/download/v{version}/ripgrep_all-v{version}-x86_64-pc-windows-msvc.zip
+  linux: https://github.com/phiresky/ripgrep-all/releases/download/v{version}/ripgrep_all-v{version}-x86_64-unknown-linux-musl.tar.gz
+
+versions:
+  "0.10.9":
+    windows: "da03e969ac01839443739c547ca8eb521e648e712251d61a98d34a1521b9f43b"
+    linux: "f8fc4e49e3acfc99d06c03cd3bbfba5144c7e3a7a4de9054356751fe91dd59d4"

@@ -1,0 +1,98 @@
+# Demo package for F32 (versions side by side), F33 (environment variables) and
+# F34 (registry, shortcuts, watched folder). Nothing here needs administrator rights.
+# Build: cd hosting/mirror-server
+#        python3 wcrpackager.py examples/integration_demo/files-1.0.0 examples/integration_demo/config-1.0.0.yaml
+wizard:
+  version: 1
+
+  metadata:
+    name: integration_demo
+    description: "Demo package integrated with the system"
+    version: "1.0.0"
+    deps: []
+    machine: any
+    architecture: any
+
+  options:
+    - name: DATA_DIR
+      prompt: "Data directory"
+      type: path
+      default: "${PREFIX}/share/integration_demo"
+
+  install:
+    steps:
+      - mkdir:
+          path: ${DATA_DIR}/inbox
+      - copy:
+          from: README
+          to: ${DATA_DIR}/README
+      - copy:
+          when: { os: posix }
+          from: integration-demo
+          to: ${MACHINE_BIN}/integration-demo
+      - chmod:
+          when: { os: posix }
+          path: ${MACHINE_BIN}/integration-demo
+          mode: 0755
+      - copy:
+          when: { os: windows }
+          from: integration-demo.cmd
+          to: ${MACHINE_BIN}/integration-demo.cmd
+      # F33: available in every new terminal, removed on uninstall
+      - env:
+          name: WCR_DEMO_HOME
+          value: ${DATA_DIR}
+      - path_add:
+          path: ${MACHINE_BIN}
+      # F34
+      - registry:
+          when: { os: windows }
+          key: HKCU\Software\WinConveyoR\Demo
+          name: Version
+          value: "${PKG_VERSION}"
+      - registry:
+          when: { os: windows }
+          key: HKCU\Software\WinConveyoR\Demo
+          name: Enabled
+          type: dword
+          value: 1
+      - shortcut:
+          when: { os: windows }
+          name: WinConveyoR Demo
+          target: ${MACHINE_BIN}/integration-demo.cmd
+          args: --pause
+      - shortcut:
+          when: { os: windows }
+          name: WinConveyoR Demo
+          target: ${MACHINE_BIN}/integration-demo.cmd
+          args: --pause
+          location: desktop
+      - shortcut:
+          when: { os: posix }
+          name: WinConveyoR Demo
+          target: ${MACHINE_BIN}/integration-demo
+      - shortcut:
+          when: { os: posix }
+          name: WinConveyoR Demo
+          target: ${MACHINE_BIN}/integration-demo
+          location: desktop
+      # command run by wcr-daemon when a file changes in the folder
+      - watch:
+          when: { os: posix }
+          path: ${DATA_DIR}/inbox
+          command: '"${MACHINE_BIN}/integration-demo"'
+      - watch:
+          when: { os: windows }
+          path: ${DATA_DIR}/inbox
+          command: '"${MACHINE_BIN}/integration-demo.cmd"'
+
+  uninstall:
+    steps:
+      - remove:
+          when: { os: posix }
+          path: ${MACHINE_BIN}/integration-demo
+      - remove:
+          when: { os: windows }
+          path: ${MACHINE_BIN}/integration-demo.cmd
+      - remove_tree:
+          path: ${DATA_DIR}

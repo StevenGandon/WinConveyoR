@@ -1,0 +1,48 @@
+{
+	# clients that call the server by its address do not say which name they want
+	default_sni {$DOMAIN:localhost}
+	# refused otherwise when client certificates are required; safe with a single site
+	servers {
+		strict_sni_host insecure_off
+	}
+}
+
+# HTTPS_CERTIFICATE: public, obtained and renewed automatically; address, the same when DOMAIN is
+# an IP address; or own, made with wcrgencert
+(certificate-public) {
+	tls {
+		import clients-{$HTTPS_CLIENTS:everyone}
+	}
+}
+(certificate-address) {
+	tls {
+		# the only certificates that exist for an address, valid six days
+		issuer acme {
+			profile shortlived
+		}
+		import clients-{$HTTPS_CLIENTS:everyone}
+	}
+}
+(certificate-own) {
+	tls /certificates/server.pem /certificates/server.key {
+		import clients-{$HTTPS_CLIENTS:everyone}
+	}
+}
+
+# HTTPS_CLIENTS: everyone, or certificate, only those with a certificate made with wcrgencert
+(clients-everyone) {
+	protocols tls1.2 tls1.3
+}
+(clients-certificate) {
+	client_auth {
+		mode require_and_verify
+		trust_pool file /certificates/ca.pem
+	}
+}
+
+{$DOMAIN:localhost} {
+	import certificate-{$HTTPS_CERTIFICATE:public}
+	# only answers when the hub profile is on
+	reverse_proxy /api/* hub-api:8000
+	reverse_proxy http-server:80
+}

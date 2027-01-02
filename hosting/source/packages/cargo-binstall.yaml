@@ -1,0 +1,22 @@
+name: cargo-binstall
+description: "Binary installation for rust projects"
+homepage: https://github.com/cargo-bins/cargo-binstall
+license: "GPL-3.0-only"
+license_url: https://raw.githubusercontent.com/cargo-bins/cargo-binstall/v{version}/crates/bin/LICENSE
+
+layout: bin
+commands:
+  - cargo-binstall
+
+# arguments of the smoke test, [--version] by default
+test:
+  cargo-binstall: ["-V"]
+
+urls:
+  windows: https://github.com/cargo-bins/cargo-binstall/releases/download/v{version}/cargo-binstall-x86_64-pc-windows-msvc.zip
+  linux: https://github.com/cargo-bins/cargo-binstall/releases/download/v{version}/cargo-binstall-x86_64-unknown-linux-musl.tgz
+
+versions:
+  "1.31.0":
+    windows: "bcda6107df07f74dd6bcf9163aedff2368e68dcbbe16c19af7df4b677ec8864d"
+    linux: "de50c507b1af1c336d4d2f509af572a432a635d5555168d9990648a537ad4e1a"

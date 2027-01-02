@@ -1,99 +1,76 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
-import { Package, Category } from '../types';
-import { mockPackages, mockCategories } from '../data/mockData';
+import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import { parseResult } from '../lib/cli';
+import { Package } from '../types';
+
+interface AvailablePackage {
+  name: string;
+  version: string;
+}
+
+interface InstalledPackage {
+  name: string;
+  version: string;
+  is_dependency: boolean;
+}
+
+interface OutdatedPackage extends InstalledPackage {
+  available: string;
+}
 
 interface PackageContextType {
-  packages: Package[];
-  categories: Category[];
   installedPackages: Package[];
   updatablePackages: Package[];
-  selectedPackage: Package | null;
-  searchQuery: string;
-  selectedCategory: string;
-  isLoading: boolean;
-  installPackage: (id: string) => void;
-  uninstallPackage: (id: string) => void;
-  updatePackage: (id: string) => void;
-  selectPackage: (pkg: Package | null) => void;
-  setSearchQuery: (query: string) => void;
-  setSelectedCategory: (category: string) => void;
+  availablePackages: AvailablePackage[];
+  discoverQuery: string;
+  setDiscoverQuery: (q: string) => void;
+  refreshInstalled: () => Promise<void>;
+  loadAvailable: () => Promise<void>;
 }
+
+// several versions of a package can be installed side by side
+const specOf = (pkg: { name: string; version: string }) => `${pkg.name}:${pkg.version}`;
 
 const PackageContext = createContext<PackageContextType | undefined>(undefined);
 
 export const PackageProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [packages, setPackages] = useState<Package[]>([]);
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [selectedPackage, setSelectedPackage] = useState<Package | null>(null);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState('all');
-  const [isLoading, setIsLoading] = useState(true);
+  const [installed, setInstalled] = useState<InstalledPackage[]>([]);
+  const [outdated, setOutdated] = useState<OutdatedPackage[]>([]);
+  const [availablePackages, setAvailablePackages] = useState<AvailablePackage[]>([]);
+  const [discoverQuery, setDiscoverQuery] = useState('');
 
-  useEffect(() => {
-    const loadData = async () => {
-      await new Promise(resolve => setTimeout(resolve, 1000));
-      setPackages(mockPackages);
-      setCategories(mockCategories);
-      setIsLoading(false);
-    };
-    
-    loadData();
+  const refreshInstalled = useCallback(async () => {
+    const api = window.electronAPI;
+    if (!api) return;
+    setInstalled(parseResult<InstalledPackage[]>(await api.listInstalled()) ?? []);
+    // asks the sources: the page does not wait for it
+    api.listOutdated().then(result => setOutdated(parseResult<OutdatedPackage[]>(result) ?? []));
   }, []);
 
-  const installedPackages = packages.filter(pkg => pkg.isInstalled);
-  const updatablePackages = packages.filter(pkg => pkg.isInstalled && pkg.isUpdatable);
+  const loadAvailable = useCallback(async () => {
+    if (!window.electronAPI) return;
+    setAvailablePackages(parseResult<AvailablePackage[]>(await window.electronAPI.runSearch()) ?? []);
+  }, []);
 
-  const installPackage = (id: string) => {
-    setPackages(prev =>
-      prev.map(pkg => 
-        pkg.id === id 
-          ? { ...pkg, isInstalled: true, installDate: new Date().toISOString() } 
-          : pkg
-      )
-    );
-  };
+  useEffect(() => {
+    refreshInstalled();
+  }, [refreshInstalled]);
 
-  const uninstallPackage = (id: string) => {
-    setPackages(prev =>
-      prev.map(pkg => 
-        pkg.id === id 
-          ? { ...pkg, isInstalled: false, installDate: undefined } 
-          : pkg
-      )
-    );
-  };
-
-  const updatePackage = (id: string) => {
-    setPackages(prev =>
-      prev.map(pkg => 
-        pkg.id === id 
-          ? { ...pkg, isUpdatable: false, lastUpdated: new Date().toISOString() } 
-          : pkg
-      )
-    );
-  };
-
-  const selectPackage = (pkg: Package | null) => {
-    setSelectedPackage(pkg);
-  };
+  const newVersions = new Map(outdated.map(pkg => [specOf(pkg), pkg.available]));
+  const installedPackages: Package[] = installed.map(pkg => ({
+    name: pkg.name,
+    version: pkg.version,
+    spec: specOf(pkg),
+    isDependency: pkg.is_dependency,
+    availableVersion: newVersions.get(specOf(pkg)),
+    isUpdatable: newVersions.has(specOf(pkg)),
+  }));
+  const updatablePackages = installedPackages.filter(pkg => pkg.isUpdatable);
 
   return (
     <PackageContext.Provider
       value={{
-        packages,
-        categories,
-        installedPackages,
-        updatablePackages,
-        selectedPackage,
-        searchQuery,
-        selectedCategory,
-        isLoading,
-        installPackage,
-        uninstallPackage,
-        updatePackage,
-        selectPackage,
-        setSearchQuery,
-        setSelectedCategory
+        installedPackages, updatablePackages, availablePackages,
+        discoverQuery, setDiscoverQuery, refreshInstalled, loadAvailable,
       }}
     >
       {children}

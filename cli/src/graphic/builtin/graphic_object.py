@@ -1,6 +1,6 @@
-class GraphicObject(object):
+class GraphicObject:
     _pattern = ""
-    _const = {}
+    _const: dict = {}
 
     def __init__(self):
         self.computed_string = ""

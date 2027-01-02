@@ -1,24 +1,10 @@
 export interface Package {
-  id: string;
   name: string;
   version: string;
-  description: string;
-  category: string;
-  publisher: string;
-  downloadCount: number;
-  rating: number;
-  size: string;
-  installDate?: string;
-  isInstalled: boolean;
+  spec: string;             // name:version, what the client expects
+  isDependency: boolean;
   isUpdatable: boolean;
-  lastUpdated: string;
-  iconUrl: string;
-}
-
-export interface Category {
-  id: string;
-  name: string;
-  count: number;
+  availableVersion?: string;
 }
 
 export type ThemeMode = 'light' | 'dark' | 'system';
@@ -30,4 +16,6 @@ export interface AppSettings {
   fontSize: number;
   reduceMotion: boolean;
   enableKeyboardShortcuts: boolean;
+  showOutputPage: boolean;
+  hubUrl: string;
 }

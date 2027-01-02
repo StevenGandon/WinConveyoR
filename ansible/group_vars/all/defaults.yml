@@ -1,0 +1,22 @@
+---
+# Default settings. To change one, copy local.yml.example to local.yml.
+repository: "{{ playbook_dir | dirname }}"
+built_source: ""
+deploy_path: /opt/winconveyor
+http_mirror_port: 8080
+custom_mirror_port: 1674
+api_port: 8010
+# HTTPS: a public name of the server, or its address with https_certificate: own
+domain: ""
+https_certificate: public # own: made on the server, users then need its authority (keys/https/ca.pem)
+https_clients: everyone # certificate: only the users with a certificate made with wcrgencert
+hub_enabled: false
+wcr_password: "{{ lookup('env', 'WCR_PASSWORD') }}"
+wcr_access: "{{ lookup('env', 'WCR_ACCESS') }}"
+wcr_rsa_pass: "{{ lookup('env', 'WCR_RSA_PASS') }}"
+postgres_password: "{{ lookup('env', 'POSTGRES_PASSWORD') }}"
+api_secret_key: "{{ lookup('env', 'API_SECRET_KEY') }}"
+# a source for some users only is not served over HTTP without encryption
+private_source: "{{ wcr_access | length > 0 or https_clients == 'certificate' }}"
+mirror_uid: 1674
+ssh_port: "{{ ansible_port | default(22) }}"

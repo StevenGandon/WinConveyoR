@@ -4,9 +4,18 @@ import path from 'path';
 
 export default defineConfig({
   plugins: [react()],
-  base: process.env.ELECTRON=="true" ? './' : ".",
+  base: './',
+  resolve: {
+    alias: {
+      '@': path.resolve(__dirname, './src'),
+    },
+  },
   optimizeDeps: {
-    exclude: ['lucide-react']
+    include: ['react', 'react-dom', 'lucide-react'],
+  },
+  server: {
+    watch: { usePolling: true, interval: 500 },
+    warmup: { clientFiles: ['./src/App.tsx', './src/main.tsx'] },
   },
   build: {
     outDir: 'dist',

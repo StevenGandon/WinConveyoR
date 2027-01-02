@@ -1,0 +1,232 @@
+name: release
+
+on:
+  workflow_run:
+    workflows: ["build"]
+    branches:
+      - dev
+      - main
+    types:
+      - completed
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  versioning:
+    runs-on: ubuntu-latest
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push'
+    outputs:
+      tag: ${{ steps.info.outputs.tag }}
+      version: ${{ steps.info.outputs.version }}
+      name: ${{ steps.info.outputs.name }}
+      prerelease: ${{ steps.info.outputs.prerelease }}
+    steps:
+      - name: Compute release info
+        id: info
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          set -euo pipefail
+
+          LATEST="$(gh release list \
+            --repo "$REPO" \
+            --limit 200 \
+            --json tagName \
+            --jq '[.[].tagName | select(test("^v[0-9]+\\.[0-9]+\\.[0-9]+-(dev|stable)$"))]
+                  | sort_by(sub("^v"; "") | sub("-(dev|stable)$"; "") | split(".") | map(tonumber))
+                  | last // empty')"
+          LATEST="${LATEST:-v1.0.0}"
+
+          VERSION="${LATEST#v}"
+          VERSION="${VERSION%-*}"
+          IFS=. read -r MAJOR MINOR PATCH <<< "$VERSION"
+
+          if [ "$BRANCH" = "main" ]; then
+            MINOR=$((MINOR + 1))
+            PATCH=0
+            TAG="v${MAJOR}.${MINOR}.${PATCH}-stable"
+            NAME="Stable Release ${TAG}"
+            PRERELEASE="false"
+          else
+            PATCH=$((PATCH + 1))
+            TAG="v${MAJOR}.${MINOR}.${PATCH}-dev"
+            NAME="Dev Release ${TAG}"
+            PRERELEASE="true"
+          fi
+
+          echo "Latest tag: ${LATEST} -> new tag: ${TAG}"
+          {
+            echo "tag=${TAG}"
+            echo "version=${TAG#v}"
+            echo "name=${NAME}"
+            echo "prerelease=${PRERELEASE}"
+          } >> "$GITHUB_OUTPUT"
+
+  installers:
+    needs: versioning
+    uses: ./.github/workflows/installers.yaml
+    with:
+      version: ${{ needs.versioning.outputs.version }}
+      ref: ${{ github.event.workflow_run.head_sha }}
+      run-id: ${{ github.event.workflow_run.id }}
+
+  release:
+    needs: [versioning, installers]
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: write
+      actions: read
+
+    steps:
+      - name: Checkout license files
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          sparse-checkout: |
+            LICENSE
+            THIRD_PARTY_NOTICES.md
+          sparse-checkout-cone-mode: false
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: dist-*
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Download the graphical interface
+        uses: actions/download-artifact@v4
+        with:
+          path: installers
+          pattern: gui-*
+          merge-multiple: true
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Download installers
+        uses: actions/download-artifact@v4
+        with:
+          path: installers
+          pattern: installer-*
+          merge-multiple: true
+
+      - name: Restore executable permissions
+        run: chmod +x dist/dist-linux-*/bin/* dist/dist-macos-*/bin/*
+
+      - name: Package release archives
+        run: |
+          set -euo pipefail
+          mkdir -p release
+
+          for dir in dist/dist-*/; do
+            machine="$(basename "$dir")"
+            machine="${machine#dist-}"
+            cp LICENSE THIRD_PARTY_NOTICES.md "$dir"
+            (cd "$dir" && zip -rq "${GITHUB_WORKSPACE}/release/WinConveyoR-${machine}.zip" .)
+          done
+
+          cp installers/* release/
+
+          (cd release && sha256sum * > SHA256SUMS.txt)
+          ls -l release
+
+      - name: Create release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.versioning.outputs.tag }}
+          name: ${{ needs.versioning.outputs.name }}
+          prerelease: ${{ needs.versioning.outputs.prerelease == 'true' }}
+          target_commitish: ${{ github.event.workflow_run.head_sha }}
+          generate_release_notes: false
+          fail_on_unmatched_files: true
+          files: |
+            release/*.zip
+            release/*.exe
+            release/*.pkg
+            release/*.run
+            release/*.dmg
+            release/*.AppImage
+            release/SHA256SUMS.txt
+
+  docker:
+    needs: [versioning, release]
+    runs-on: ubuntu-latest
+
+    steps:
+      # a fork or a temporary mirror has no Docker Hub account: nothing to publish there
+      - name: Look for the Docker Hub account
+        id: hub
+        env:
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          if [ -n "$DOCKERHUB_TOKEN" ]; then echo "ready=true" >> "$GITHUB_OUTPUT"
+          else echo "::notice::DOCKERHUB_TOKEN is not set, the image is not published."; fi
+
+      - name: Checkout
+        if: steps.hub.outputs.ready == 'true'
+        uses: actions/checkout@v4
+
+      - name: Download linux-amd64 build artifact
+        if: steps.hub.outputs.ready == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: dist-linux-amd64
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Assemble build context
+        if: steps.hub.outputs.ready == 'true'
+        run: |
+          set -euo pipefail
+          mv dist/dist-linux-amd64 dist/linux-amd64
+          chmod +x dist/linux-amd64/bin/*
+          cp hosting/docker/mirror_server dist/linux-amd64/Dockerfile
+
+      - name: Log in to Docker Hub
+        if: steps.hub.outputs.ready == 'true'
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Set up Docker Buildx
+        if: steps.hub.outputs.ready == 'true'
+        uses: docker/setup-buildx-action@v3
+
+      - name: Compute image tags
+        if: steps.hub.outputs.ready == 'true'
+        id: tags
+        env:
+          TAG: ${{ needs.versioning.outputs.tag }}
+          PRERELEASE: ${{ needs.versioning.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          IMAGE="wcnr/wcr"
+          VERSION="${TAG#v}"
+          TAGS="${IMAGE}:${VERSION}"
+          if [ "$PRERELEASE" = "false" ]; then
+            TAGS="${TAGS},${IMAGE}:latest"
+          fi
+          echo "tags=${TAGS}" >> "$GITHUB_OUTPUT"
+
+      - name: Build and push image
+        if: steps.hub.outputs.ready == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: dist/linux-amd64
+          file: dist/linux-amd64/Dockerfile
+          push: true
+          tags: ${{ steps.tags.outputs.tags }}

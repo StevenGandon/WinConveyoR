@@ -1,0 +1,30 @@
+exclude = ["third_party", "node_modules", "dist", "build"]
+
+# the oldest Python of the wrapper
+target-version = "py310"
+line-length = 120
+
+[per-file-target-version]
+"tools/**" = "py312"
+
+[lint]
+# errors, imports in order, current syntax, likely bugs
+select = ["E", "W", "F", "I", "UP", "B", "C4"]
+
+[lint.per-file-ignores]
+# known and left for new contributors, on the official repository
+"cli/**" = ["F401", "F403", "F405", "B006", "B008"]     # star imports: issue #107, mutable defaults: issue #104
+"daemon/**" = ["F401", "F403", "F405", "B006"]  # unused imports: issue #105, mutable defaults: issue #104
+# Depends() in the arguments is how FastAPI works
+"api/**" = ["B008"]
+# the programs of the server share their modules with "from src import *"
+"hosting/mirror-server/**" = ["F401", "F403", "F405", "B006", "B008"]
+"hosting/source/wcrsource.py" = ["E402"]
+# the tables of expected results are read by column
+"tests/**" = ["E501"]
+# regular expressions and pieces of generated code, clearer in one piece
+"tools/header_to_py.py" = ["E501"]
+# written by header_gen, then completed by hand
+"lib/wrappers/python/src/libwconr/libwconr/_libwconr.py" = ["F401", "F403", "F405", "E501"]
+"lib/wrappers/python/**" = ["F401", "F403", "F405"]
+"__init__.py" = ["F401", "F403"]

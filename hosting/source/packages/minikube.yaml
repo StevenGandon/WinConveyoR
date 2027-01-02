@@ -1,0 +1,22 @@
+name: minikube
+description: "Runs a single-node Kubernetes cluster inside a Virtual Machine to try out Kubernetes"
+homepage: https://minikube.sigs.k8s.io/docs/
+license: "Apache-2.0"
+license_url: https://raw.githubusercontent.com/kubernetes/minikube/v{version}/LICENSE
+
+layout: bin
+commands:
+  - minikube
+
+# arguments of the smoke test, [--version] by default
+test:
+  minikube: [version]
+
+urls:
+  windows: https://storage.googleapis.com/minikube/releases/v{version}/minikube-windows-amd64.exe
+  linux: https://storage.googleapis.com/minikube/releases/v{version}/minikube-linux-amd64
+
+versions:
+  "1.39.0":
+    windows: "776386465ded2cf610ae397fe302de32c44d12134b5ce7ce98ab05bd7713b360"
+    linux: "b738496da01be06bbaf80c688f57ce25acd3849fbb518155f3a88e03ef555aa4"

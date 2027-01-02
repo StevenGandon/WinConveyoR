@@ -1,3 +1,3 @@
 from .builder import PatternBuilder
-from .loader import PatternLoader
 from .compiler import PatternCompiler
+from .loader import CHARSET_PRIORITY, STANDARD_PRIORITY, PatternLoader

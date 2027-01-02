@@ -1,0 +1,55 @@
+name: temurin
+description: "OpenJDK built by Eclipse Temurin: Java runtime and compiler"
+homepage: https://adoptium.net
+license: "GPL-2.0-only WITH Classpath-exception-2.0"
+
+layout: tree
+commands:
+  java:
+    windows: "bin/java.exe"
+    linux: "bin/java"
+  javac:
+    windows: "bin/javac.exe"
+    linux: "bin/javac"
+  jar:
+    windows: "bin/jar.exe"
+    linux: "bin/jar"
+  jshell:
+    windows: "bin/jshell.exe"
+    linux: "bin/jshell"
+  javadoc:
+    windows: "bin/javadoc.exe"
+    linux: "bin/javadoc"
+  keytool:
+    windows: "bin/keytool.exe"
+    linux: "bin/keytool"
+
+# arguments of the smoke test, [--version] by default
+test:
+  java: ["-version"]
+  javac: ["-version"]
+  keytool: ["-help"]
+
+urls:
+  windows: https://github.com/adoptium/temurin{major}-binaries/releases/download/{tag}/OpenJDK{major}U-jdk_x64_windows_hotspot_{file}.zip
+  linux: https://github.com/adoptium/temurin{major}-binaries/releases/download/{tag}/OpenJDK{major}U-jdk_x64_linux_hotspot_{file}.tar.gz
+
+versions:
+  "25.0.5.1":
+    major: "25"
+    tag: "jdk-25.0.5.1%2B2"
+    file: "25.0.5.1_2"
+    windows: "849d380ab0a64d9098e7d3a2de28beb73841c3b255c8284f019ccd8748c5eb5b"
+    linux: "760f91b22c3efc9bd1b64ff950598231be82928cc807e30691a0e7a2995a62c0"
+  "21.0.13.1":
+    major: "21"
+    tag: "jdk-21.0.13.1%2B2"
+    file: "21.0.13.1_2"
+    windows: "bbebea1469996b276683c9299c227b294f85c847039c82633218186a4ad4fbf2"
+    linux: "bb8a93f9ae6e7a693b2b721e85dbeff26ae1a77447985a8d7afcdd9c7cf6222e"
+  "17.0.21.1":
+    major: "17"
+    tag: "jdk-17.0.21.1%2B2"
+    file: "17.0.21.1_2"
+    windows: "eafba0944f777abdc74d5aad16049c9b5a1275b6ce99e2939ba9f7f3e6f08c87"
+    linux: "0b0ac5eab6db6abaec68c9913bcddb31321e5da411c45073d520d9c125e6f7b4"

@@ -1,0 +1,26 @@
+name: sbt
+description: "A build tool for Scala, Java, and more"
+homepage: https://www.scala-sbt.org
+license: "BSD-3-Clause"
+
+layout: tree
+commands:
+  sbt:
+    windows: "bin/sbt.bat"
+    linux: "bin/sbt"
+
+depends:
+  - temurin
+
+# arguments of the smoke test, [--version] by default
+test:
+  sbt: ["--script-version"]
+
+urls:
+  windows: https://github.com/sbt/sbt/releases/download/v{version}/sbt-{version}.zip
+  linux: https://github.com/sbt/sbt/releases/download/v{version}/sbt-{version}.tgz
+
+versions:
+  "2.1.4":
+    windows: "079309e19a05655d17812353d7e813adb4a8aa2d99f3a2ceb5666830389afd90"
+    linux: "1b767fcb1627d05eb1ede04f2287b182ba053d17f1b4f768e14c8cc0e2d85405"

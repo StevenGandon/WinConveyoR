@@ -1,0 +1,24 @@
+name: kubecolor
+description: "Wraps kubectl with colorful output"
+homepage: https://kubecolor.github.io
+license: "MIT"
+
+layout: bin
+commands:
+  - kubecolor
+
+depends:
+  - kubectl
+
+# arguments of the smoke test, [--version] by default
+test:
+  kubecolor: ["--kubecolor-version"]
+
+urls:
+  windows: https://github.com/kubecolor/kubecolor/releases/download/v{version}/kubecolor_{version}_windows_amd64.zip
+  linux: https://github.com/kubecolor/kubecolor/releases/download/v{version}/kubecolor_{version}_linux_amd64.tar.gz
+
+versions:
+  "0.9.0":
+    windows: "0a357d019d8cd070617bea75a678baa16063a7c0f646d0a436f11bcdda6fa0e4"
+    linux: "286ef7abc25a1c7b136761b32303b64838929bee83a2ed12e74c67531d7221f2"

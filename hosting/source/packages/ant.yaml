@@ -1,0 +1,26 @@
+name: ant
+description: "Apache Ant is a Java library and command-line tool for compiling, assembling, testing and running Java and non-Java applications"
+homepage: https://ant.apache.org/
+license: "Apache-2.0"
+
+layout: tree
+commands:
+  ant:
+    windows: "bin/ant.bat"
+    linux: "bin/ant"
+
+depends:
+  - temurin
+
+# arguments of the smoke test, [--version] by default
+test:
+  ant: ["-version"]
+
+urls:
+  windows: https://archive.apache.org/dist/ant/binaries/apache-ant-{version}-bin.zip
+  linux: https://archive.apache.org/dist/ant/binaries/apache-ant-{version}-bin.tar.gz
+
+versions:
+  "1.10.18":
+    windows: "d3d2009bc815e8fe4808e3af2f2aa7019cd666a26d112a3d9ea5a45345edf236"
+    linux: "b45db2fdd76d639301550930d33dd7bc672c9d4fdea0fe8cfd2e6a3518388d59"

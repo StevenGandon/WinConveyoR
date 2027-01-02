@@ -1,0 +1,162 @@
+name: package-source
+
+# Pull request: rehearses a deployment on the runner. The packages whose recipe changed are built,
+# installed and run by the "smoke-test" job of build.yaml.
+# main: the same, then builds what the server lacks and deploys it, when the "production" environment
+# is set (see hosting/README.md).
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'hosting/**'
+      - 'ansible/**'
+      - 'api/**'
+      - 'assets/wizard/**'
+      - '.github/workflows/source.yml'
+  pull_request:
+    branches:
+      - dev
+      - main
+    paths:
+      - 'hosting/**'
+      - 'ansible/**'
+      - 'api/**'
+      - 'assets/wizard/**'
+      - '.github/workflows/source.yml'
+  workflow_dispatch:
+    inputs:
+      packages:
+        description: Packages to build again, even if the server has this version
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: package-source-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  PYTHON_VERSION: '3.12'
+
+jobs:
+  rehearsal:
+    runs-on: ubuntu-24.04
+    env:
+      WCR_PASSWORD: rehearsal-password
+      WCR_RSA_PASS: rehearsal-password
+      POSTGRES_PASSWORD: rehearsal-password
+      API_SECRET_KEY: rehearsal-rehearsal-rehearsal-rehearsal
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install the tools
+        run: pip install ansible -r hosting/mirror-server/requirements.txt
+
+      - name: Build a small source
+        run: python hosting/source/wcrsource.py build "$RUNNER_TEMP/mirror" jq shell-dev
+
+      - name: Deploy on this machine
+        run: |
+          ansible-playbook -i localhost, -c local ansible/deploy.yml \
+            -e built_source="$RUNNER_TEMP/mirror" -e hub_enabled=true \
+            -e ansible_python_interpreter=/usr/bin/python3 | tee deploy.log
+
+      - name: Check the services
+        run: |
+          curl -sf http://localhost:8080/pkgs.list
+          curl -sf http://localhost:8080/index.html | grep -q shellcheck
+          curl -sf http://localhost:8080/server_pubkey.pem | grep -q 'BEGIN PUBLIC KEY'
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/backups/)" = 403
+          curl -sf --retry 10 --retry-all-errors --retry-delay 2 http://localhost:8010/openapi.json > /dev/null
+
+      - name: Deploy again, nothing should be published
+        run: |
+          ansible-playbook -i localhost, -c local ansible/deploy.yml \
+            -e built_source="$RUNNER_TEMP/mirror" -e hub_enabled=true \
+            -e ansible_python_interpreter=/usr/bin/python3 | tee deploy.log
+          grep -q 'nothing to publish' deploy.log
+
+      - name: Show the logs
+        if: failure()
+        run: cd /opt/winconveyor/app/hosting && sudo docker compose logs --tail 50
+
+  deploy:
+    needs: rehearsal
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    environment: production
+    # one deployment at a time, never stopped halfway
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+
+    steps:
+      - name: Look for the server
+        id: server
+        env:
+          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+        run: |
+          if [ -n "$DEPLOY_HOST" ]; then echo "ready=true" >> "$GITHUB_OUTPUT"
+          else echo "::notice::DEPLOY_HOST is not set in the production environment, nothing is deployed."; fi
+
+      - name: Checkout
+        if: steps.server.outputs.ready == 'true'
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        if: steps.server.outputs.ready == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Build what the server lacks
+        if: steps.server.outputs.ready == 'true'
+        env:
+          SOURCE: ${{ vars.SOURCE_URL || format('http://{0}:8080', vars.DEPLOY_HOST) }}
+          AGAIN: ${{ inputs.packages }}
+        run: |
+          pip install ansible -r hosting/mirror-server/requirements.txt
+          MISSING=(--missing-from "$SOURCE")
+          if ! curl -sf --retry 3 "$SOURCE/pkgs.list" > /dev/null; then MISSING=(); fi     # first deployment
+          python hosting/source/wcrsource.py build "$RUNNER_TEMP/mirror" "${MISSING[@]}"
+          if [ -n "$AGAIN" ]; then python hosting/source/wcrsource.py build "$RUNNER_TEMP/mirror" $AGAIN; fi
+          if [ -f "$RUNNER_TEMP/mirror/pkgs.list" ]; then echo "BUILT=$RUNNER_TEMP/mirror" >> "$GITHUB_ENV"; fi
+
+      - name: Deploy
+        if: steps.server.outputs.ready == 'true'
+        env:
+          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ vars.DEPLOY_USER || 'debian' }}
+          DEPLOY_PORT: ${{ vars.DEPLOY_PORT || '22' }}
+          DOMAIN: ${{ vars.DOMAIN }}
+          HTTPS_CERTIFICATE: ${{ vars.HTTPS_CERTIFICATE || 'public' }}
+          HTTPS_CLIENTS: ${{ vars.HTTPS_CLIENTS || 'everyone' }}
+          HUB_ENABLED: ${{ vars.HUB_ENABLED || 'false' }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          WCR_PASSWORD: ${{ secrets.WCR_PASSWORD }}
+          WCR_ACCESS: ${{ secrets.WCR_ACCESS }}
+          WCR_RSA_PASS: ${{ secrets.WCR_RSA_PASS }}
+          POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
+          API_SECRET_KEY: ${{ secrets.API_SECRET_KEY }}
+        run: |
+          set -euo pipefail
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy
+          chmod 600 ~/.ssh/deploy ~/.ssh/known_hosts
+          trap 'rm -f ~/.ssh/deploy' EXIT
+          ansible-playbook -i "$DEPLOY_HOST," ansible/deploy.yml \
+            --user "$DEPLOY_USER" --private-key ~/.ssh/deploy \
+            -e ansible_port="$DEPLOY_PORT" -e built_source="${BUILT:-}" \
+            -e domain="$DOMAIN" -e https_certificate="$HTTPS_CERTIFICATE" -e https_clients="$HTTPS_CLIENTS" \
+            -e hub_enabled="$HUB_ENABLED"

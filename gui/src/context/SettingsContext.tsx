@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import { AppSettings, ThemeMode, ContrastMode } from '../types';
+import { AppSettings } from '../types';
+import { DEFAULT_HUB_URL, setHubUrl } from '../services/api';
 
 interface SettingsContextType {
   settings: AppSettings;
@@ -14,12 +15,30 @@ const defaultSettings: AppSettings = {
   fontSize: 16,
   reduceMotion: false,
   enableKeyboardShortcuts: true,
+  showOutputPage: false,
+  hubUrl: DEFAULT_HUB_URL,
 };
+
+const STORAGE_KEY = 'wcr_settings';
+
+function loadSettings(): AppSettings {
+  let settings = defaultSettings;
+  try {
+    settings = { ...defaultSettings, ...JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}') };
+  } catch { /* unreadable: back to the defaults */ }
+  setHubUrl(settings.hubUrl);   // before the first page calls the hub
+  return settings;
+}
 
 const SettingsContext = createContext<SettingsContextType | undefined>(undefined);
 
 export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [settings, setSettings] = useState<AppSettings>(defaultSettings);
+  const [settings, setSettings] = useState<AppSettings>(loadSettings);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+    setHubUrl(settings.hubUrl);
+  }, [settings]);
 
   useEffect(() => {
     const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;

@@ -1,0 +1,22 @@
+name: kubectl
+description: "Kubernetes command-line client"
+homepage: https://github.com/kubernetes/kubernetes
+license: "Apache-2.0"
+license_url: https://raw.githubusercontent.com/kubernetes/kubernetes/v{version}/LICENSE
+
+layout: bin
+commands:
+  - kubectl
+
+# arguments of the smoke test, [--version] by default
+test:
+  kubectl: [version, --client]
+
+urls:
+  windows: https://dl.k8s.io/release/v{version}/bin/windows/amd64/kubectl.exe
+  linux: https://dl.k8s.io/release/v{version}/bin/linux/amd64/kubectl
+
+versions:
+  "1.38.0":
+    windows: "c3e0e4e867cb37aa0e84cb40d7a371701381d9d456798d5fa723dc3b440fbd63"
+    linux: "1926169e7cc6b4db41157ea544fb523ef2bf610602d2685839e5628fea9c6cdd"
