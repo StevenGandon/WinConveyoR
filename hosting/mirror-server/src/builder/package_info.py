@@ -1,6 +1,7 @@
 from json import dump
 
-class PackageInfo(object):
+
+class PackageInfo:
     def __init__(self, name, version="1.0.0", description = "", depends = [], machine = "any", architecture = "x64"):
         self.name = name
         self.version = version

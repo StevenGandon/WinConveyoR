@@ -1,7 +1,8 @@
-from ..network_command_wrapper import network_command, default_json_payload_filler
+from ...network.message_json import JSONMessage
 from ..middlewares.check_response import check_response
 from ..middlewares.check_status import check_status
-from ...network.message_json import JSONMessage
+from ..network_command_wrapper import default_json_payload_filler, network_command
+
 
 @network_command(
     JSONMessage({
@@ -14,5 +15,5 @@ def disconnect_command(cli, /, session_id, response):
     del cli.client.sessions[session_id]
 
     if (cli.active_session == session_id):
-        cli.active_session = None
-        cli.prompt = cli.prompt_base
+        cli.leave_session()
+    cli.succeed("ok, session closed")

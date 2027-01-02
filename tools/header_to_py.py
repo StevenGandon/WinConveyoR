@@ -1,13 +1,12 @@
-from sys import exit, argv
-from genericpath import isfile
-from os import access, O_RDONLY, environ
-from os.path import join
-from re import compile as compile_regex
-from re import RegexFlag, sub
-from enum import Enum
-from pathlib import Path
-from xml.etree import ElementTree
 import sys
+from genericpath import isfile
+from os import O_RDONLY, access, environ
+from os.path import join
+from pathlib import Path
+from re import RegexFlag, sub
+from re import compile as compile_regex
+from sys import argv, exit
+from xml.etree import ElementTree
 
 environ["TOOL_ROOT"] = str(Path(__file__).parent)
 
@@ -19,11 +18,13 @@ EXPORT_STRUCT_CONST_PYTHON = """"""
 
 EXPORT_SYMBOL_CONST_PYTHON = """"""
 
-class Token(object):
+class Token:
     regex = None
 
 class Symbol(Token):
-    regex = compile_regex(r"((((const +)?struct *[a-z0-9_]+)|(const |)(unsigned |signed |)[a-z0-9_]+) *[*a-z0-9_]+\((void|(((((const +)?struct *[a-z0-9_]+)|(const |)(unsigned |signed |)[a-z0-9_]+) *[*a-z0-9_]+)(, (((const +)?struct *[a-z0-9_]+)|(const |)(|unsigned |signed |)[a-z0-9_]+) *[*a-z0-9_]+)*))\))")
+    regex = compile_regex(
+        r"((((const +)?struct *[a-z0-9_]+)|(const |)(unsigned |signed |)[a-z0-9_]+) *[*a-z0-9_]+\((void|(((((const +)?struct *[a-z0-9_]+)|(const |)(unsigned |signed |)[a-z0-9_]+) *[*a-z0-9_]+)(, (((const +)?struct *[a-z0-9_]+)|(const |)(|unsigned |signed |)[a-z0-9_]+) *[*a-z0-9_]+)*))\))"
+    )
 
     def __init__(self, name: str, return_value: str, arguments: list):
         self.name = name
@@ -49,8 +50,12 @@ class TypeValue(Token):
     def __str__(self):
         return f"<TypeValue name={self.name} type={self.type_name} ptr={self.ptr_count} signed={'Auto' if self.signed is None else self.signed}>"
 
+
 class Struct(Token):
-    regex = compile_regex(r"(typedef\s+)?(?P<PACKED>\w+)?\s*(?P<TYPE>struct)\s+(?P<NAME2>\w+)\s*\{(?P<FIELDS>.*?(?:\{.*?\}.*?)*?)\}(?P<NAME>[^;]*);", RegexFlag.S)
+    regex = compile_regex(
+        r"(typedef\s+)?(?P<PACKED>\w+)?\s*(?P<TYPE>struct)\s+(?P<NAME2>\w+)\s*\{(?P<FIELDS>.*?(?:\{.*?\}.*?)*?)\}(?P<NAME>[^;]*);",
+        RegexFlag.S,
+    )
 
     def __init__(self, name: str, fields: list):
         self.name = name
@@ -63,7 +68,10 @@ class Struct(Token):
         return f"<Struct name={self.name} fields={self.fields}>"
 
 class Enum(Token):
-    regex = compile_regex(r"(typedef\s+)?(?P<PACKED>\w+)?\s*(?P<TYPE>enum)\s+(?P<NAME2>\w+)?\s*\{(?P<FIELDS>.*?(?:\{.*?\}.*?)*?)\}(?P<NAME>[^;]*);", RegexFlag.S)
+    regex = compile_regex(
+        r"(typedef\s+)?(?P<PACKED>\w+)?\s*(?P<TYPE>enum)\s+(?P<NAME2>\w+)?\s*\{(?P<FIELDS>.*?(?:\{.*?\}.*?)*?)\}(?P<NAME>[^;]*);",
+        RegexFlag.S,
+    )
 
     def __init__(self, name: str, values: list):
         self.name = name
@@ -75,7 +83,7 @@ class Enum(Token):
     def __str__(self):
         return f"<Enum name={self.name} values={self.values}>"
 
-class HeaderFile(object):
+class HeaderFile:
     def __init__(self, fp):
         self.symbols = []
         self.structs = []
@@ -90,12 +98,23 @@ class HeaderFile(object):
     def _var_to_type_value(self, raw_str):
         raw_str = raw_str.strip()
 
-        arg_name = raw_str.split('*')[-1].split(' ')[-1].strip() if  raw_str.split('*')[-1].split(' ')[-1].strip() != raw_str else ""
+        arg_name = (
+            raw_str.split('*')[-1].split(' ')[-1].strip()
+            if raw_str.split('*')[-1].split(' ')[-1].strip() != raw_str
+            else ""
+        )
         if (not arg_name):
             arg_name = None
 
         if (arg_name):
-            arg_type = raw_str.replace('*', '').strip().rsplit(arg_name, 1)[0].replace("unsigned", '').replace('signed', '').strip()
+            arg_type = (
+                raw_str.replace('*', '')
+                .strip()
+                .rsplit(arg_name, 1)[0]
+                .replace("unsigned", '')
+                .replace('signed', '')
+                .strip()
+            )
         else:
             arg_type = raw_str.replace('*', '').strip().replace("unsigned", '').replace('signed', '').strip()
         if (arg_type.startswith("const ")):
@@ -114,7 +133,7 @@ class HeaderFile(object):
         def _replace(match):
             inc_path = join(base_dir, match.group(1))
             if (isfile(inc_path)):
-                with open(inc_path, 'r') as f:
+                with open(inc_path) as f:
                     return self._resolve_includes(f.read(), str(Path(inc_path).parent))
             return match.group(0)
         return re.sub(r'#include\s+"([^"]+)"', _replace, data)
@@ -122,11 +141,14 @@ class HeaderFile(object):
     def _parse(self, fp):
         data = self._resolve_includes(fp.read(), str(Path(fp.name).parent))
 
-        for item in Symbol.regex.finditer(data):
+        # a declaration may take several lines
+        declarations = sub(r"\s+", " ", sub(r"//[^\n]*|/\*.*?\*/", " ", data, flags=RegexFlag.S))
+
+        for item in Symbol.regex.finditer(declarations):
             raw = item.group(1)
             name = raw.split("(")[0].split(' ')[-1].split('*')[-1].strip()
             return_type = raw.split(name)[0].strip()
-            arguments = list(map(lambda x: x.strip(), ')'.join('('.join(raw.split('(')[1:]).split(')')[:-1]).split(',')))
+            arguments = [x.strip() for x in ')'.join('('.join(raw.split('(')[1:]).split(')')[:-1]).split(',')]
 
             for i, it in enumerate(arguments):
                 arguments[i] = self._var_to_type_value(it)
@@ -135,9 +157,13 @@ class HeaderFile(object):
 
         for item in Struct.regex.finditer(data):
             raw = (item.string[item.start():item.end()])
-            raw = ''.join(map(lambda x: x.split('//')[0].strip(), sub(r'\/\*(.+)\*\/', '', raw, flags=RegexFlag.S).split("\n")))
+            raw = ''.join(
+                x.split('//')[0].strip() for x in sub(r'\/\*(.+)\*\/', '', raw, flags=RegexFlag.S).split("\n")
+            )
             name = raw.split("struct")[1].split('{')[0].strip()
-            arguments = list(filter(lambda x: x.strip(), '}'.join('{'.join(raw.split('{')[1:]).split('}')[:-1]).split(';')))
+            arguments = list(
+                filter(lambda x: x.strip(), '}'.join('{'.join(raw.split('{')[1:]).split('}')[:-1]).split(';'))
+            )
 
             for i, it in enumerate(arguments):
                 arguments[i] = self._var_to_type_value(it)
@@ -146,15 +172,22 @@ class HeaderFile(object):
 
         for item in Enum.regex.finditer(data):
             raw = (item.string[item.start():item.end()])
-            raw = ''.join(map(lambda x: x.split('//')[0].strip(), sub(r'\/\*(.+)\*\/', '', raw, flags=RegexFlag.S).split("\n")))
+            raw = ''.join(
+                x.split('//')[0].strip() for x in sub(r'\/\*(.+)\*\/', '', raw, flags=RegexFlag.S).split("\n")
+            )
             name = raw.split("enum")[1].split('{')[0].strip()
             if (not name):
                 name = raw.split('}')[1].replace(';', '').strip()
-            arguments = list(map(lambda n: tuple(map(lambda v: v.strip(), n.split('='))), list(filter(lambda x: x.strip(), '}'.join('{'.join(raw.split('{')[1:]).split('}')[:-1]).split(',')))))
+            arguments = [
+                tuple(v.strip() for v in n.split('='))
+                for n in list(
+                    filter(lambda x: x.strip(), '}'.join('{'.join(raw.split('{')[1:]).split('}')[:-1]).split(','))
+                )
+            ]
 
             self.enums.append(Enum(name, arguments))
 
-class Converter(object):
+class Converter:
     def __init__(self, header_file: HeaderFile):
         self.header_file = header_file
 
@@ -173,8 +206,12 @@ class PythonConverter(Converter):
             ctype = "None"
         elif (type_value.type_name.startswith("struct ")):
             ctype = type_value.type_name.split("struct ")[1]
-        elif (("c_" + ('u' if type_value.signed == False else '') + type_value.type_name) in EXPORT_CONST_PYTHON):
-            ctype = "c_" + ('u' if type_value.signed == False else '') + (type_value.type_name if type_value.type_name else "int")
+        elif (("c_" + ('u' if type_value.signed is False else '') + type_value.type_name) in EXPORT_CONST_PYTHON):
+            ctype = (
+                "c_"
+                + ('u' if type_value.signed is False else '')
+                + (type_value.type_name if type_value.type_name else "int")
+            )
         else:
             ctype = "None"
 
@@ -186,13 +223,34 @@ class PythonConverter(Converter):
     def convert(self) -> str:
         export = EXPORT_CONST_PYTHON
 
-        temp = map(lambda item: EXPORT_ENUM_CONST_PYTHON.replace("$name$", item.name).replace("$arguments$", '\n'.join(map(lambda x: f'    {x[0]} = {x[1]}', item.values))), self.header_file.enums)
+        temp = (
+            EXPORT_ENUM_CONST_PYTHON.replace("$name$", item.name).replace(
+                "$arguments$", '\n'.join(f'    {x[0]} = {x[1]}' for x in item.values)
+            )
+            for item in self.header_file.enums
+        )
         export = export.replace("$mapped_enums$", '\n'.join(temp))
 
-        temp = map(lambda item: EXPORT_STRUCT_CONST_PYTHON.replace("$name$", item.name).replace("$fields$", ',\n'.join(map(lambda x: f'    ("{x.name}", {self._type_to_ctype(x)})', item.fields))), self.header_file.structs)
+        temp = (
+            EXPORT_STRUCT_CONST_PYTHON.replace("$name$", item.name).replace(
+                "$fields$", ',\n'.join(f'    ("{x.name}", {self._type_to_ctype(x)})' for x in item.fields)
+            )
+            for item in self.header_file.structs
+        )
         export = export.replace("$mapped_structs$", '\n'.join(temp))
 
-        temp = map(lambda item: EXPORT_SYMBOL_CONST_PYTHON.replace("$name$", item.name).replace("$return_type$", self._type_to_ctype(item.return_value)).replace("$arguments$", (', ' if tuple(filter(lambda x: x.type_name != "void" or x.ptr_count > 0, item.arguments)) else '') + ', '.join(map(self._type_to_ctype, filter(lambda x: x.type_name != "void" or x.ptr_count > 0, item.arguments)))), self.header_file.symbols)
+        temp = (
+            EXPORT_SYMBOL_CONST_PYTHON.replace("$name$", item.name)
+            .replace("$return_type$", self._type_to_ctype(item.return_value))
+            .replace(
+                "$arguments$",
+                (', ' if tuple(filter(lambda x: x.type_name != "void" or x.ptr_count > 0, item.arguments)) else '')
+                + ', '.join(
+                    map(self._type_to_ctype, filter(lambda x: x.type_name != "void" or x.ptr_count > 0, item.arguments))
+                ),
+            )
+            for item in self.header_file.symbols
+        )
         export = export.replace("$mapped_functions$", '\n'.join(temp))
 
         return (export)
@@ -208,7 +266,7 @@ class GenericConverter(Converter):
         try:
             ET = ElementTree.parse(langpack_file)
         except Exception as e:
-            raise RuntimeError(f"Failed to parse langpack {langpack_file}: {e}.")
+            raise RuntimeError(f"Failed to parse langpack {langpack_file}: {e}.") from e
 
         root = ET.getroot()
 
@@ -236,15 +294,22 @@ class GenericConverter(Converter):
                 for item in environ:
                     text = text.replace("${" + str(item) + "}", environ[item])
 
-                with open(text, 'r') as fp:
+                with open(text) as fp:
                     self.schemas[scheme.attrib.get("for")] = fp.read()
 
         if (type_conversion.attrib.get("strategy", "ukn") == "code"):
-            self.type_conversion = compile(f"""def _type_conversion_wrapper(type_value):\n{'\n'.join(map(lambda x: '  ' + x, type_conversion.text.split('\n')))}\nreturn_value = _type_conversion_wrapper(type_value)\n""", "type_conversion", "exec", 0)
+            self.type_conversion = compile(
+                f"""def _type_conversion_wrapper(type_value):\n{'\n'.join('  ' + x for x in type_conversion.text.split('\n'))}\nreturn_value = _type_conversion_wrapper(type_value)\n""",
+                "type_conversion",
+                "exec",
+                0,
+            )
 
         def build_builder(item):
             if (item.attrib.get("strategy", "ukn") == "code"):
-                return f"""def build():\n{'\n'.join(map(lambda x: '  ' + x, item[0].text.split('\n')))}\nreturn_value = build()"""
+                return (
+                    f"""def build():\n{'\n'.join('  ' + x for x in item[0].text.split('\n'))}\nreturn_value = build()"""
+                )
             if (item.attrib.get("strategy", "ukn") == "replace"):
                 return f"""def replacer(schema):\n{'\n'.join(f"  schema = schema.replace('{replace.attrib.get('name', '')}', {replace.text})" for replace in item)}\n  return (schema)\nreturn_value = replacer(schema)"""
 
@@ -323,7 +388,7 @@ def main() -> int:
         sys.stderr.write(argv[0] + f": {argv[1]}: read permission missing.\n")
         return (1)
 
-    with open(argv[1], 'r') as fp:
+    with open(argv[1]) as fp:
         hf: HeaderFile = HeaderFile(fp)
 
     print(GenericConverter(hf, join(environ["TOOL_ROOT"], "langpacks", argv[2], "converter.xml")).convert())

@@ -1,40 +1,37 @@
-from ..common.user_input import init_terminal, uninit_terminal, non_blocking_read
+import sys
+from os.path import commonprefix
+from signal import SIGINT, SIGTERM, signal
+
 from ..common.clock import Clock
-from ..network.security import PublicSecurityKey, PrivateSecurityKey
-from ..network.message_json import JSONMessage
-from ..network.message import Message
+from ..common.terminal import Style, pad, text_width
+from ..common.user_input import init_terminal, non_blocking_read, uninit_terminal
 from ..network.client import ClientSocket
-from .commands.connect import connect_command
-from .commands.quit import quit_command
-from .commands.list_sessions import list_sessions_command
-from .commands.switch_session import switch_session_command
-from .commands.disconnect import disconnect_command
-from .commands.list_packages import list_packages_command
-from .command import CLICommand, CLICommandArg
+from ..network.message import Message
+from ..network.message_json import JSONMessage
+from ..network.security import PrivateSecurityKey, PublicSecurityKey
+from .command import CLICommand
 
-from string import hexdigits
 
-from signal import signal, SIGINT, SIGTERM
-
-class HandlerClient(object):
+class HandlerClient:
     def __init__(self, cli):
         self.cli = cli
 
     def error(self, client, server, e):
-        self.cli.display(f"error with server: {e}")
+        self.cli.display(self.cli.style.error(f"error with server: {e}"))
 
     def message(self, client, server, message: Message):
         self.cli.display(f"message from server: {message.content}")
 
-class NetworkCLICommand(object):
+class NetworkCLICommand:
     def __init__(self, command: CLICommand, /, need_login: bool = False):
         self.command: CLICommand = command
         self.need_login: bool = need_login
 
-class NetworkCLI(object):
+class NetworkCLI:
     def __init__(self , host = "127.0.0.1", port = 1674, /, clock = Clock(), fps = 60):
+        self.style = Style.detect(sys.stdout)
         self._old_attrs = init_terminal()
-        
+
         self.client: ClientSocket = ClientSocket(host, port)
         self.client.set_handler(HandlerClient(self))
 
@@ -45,13 +42,14 @@ class NetworkCLI(object):
 
         self.history = [""]
 
-        self.prompt_base = ">>> "
-        self.prompt_session = "[$session_id]>>> "
+        self.prompt_base = f"{self.style.cyan('>>>')} "
+        self.prompt_session = f"[{self.style.green('$session_id')}]{self.prompt_base}"
         self.prompt = self.prompt_base
         self.cursor = 0
         self.history_cursor = 0
 
         self.commands = {}
+        self._drawn = None      # line on the screen, None once something else was written
 
         self.clock = clock
         self.tick = fps
@@ -65,26 +63,68 @@ class NetworkCLI(object):
         if (not inputs):
             return
 
-        command, *args = inputs.split(" ")
+        command, *args = inputs.split()
+
+        if (command in ("help", "?")):
+            self.show_help()
+            return
 
         if (command not in self.commands):
-            print(f"command not found '{command}'.")
+            self.fail(f"command not found '{command}', type help for the list.")
             return
-        
+
         if (self.commands[command].need_login):
             if (not self.active_session):
-                print(f"command need to be executed in a session.")
+                self.fail("this command needs a session: use connect or user first.")
                 return
             args = [str(self.active_session)] + args
 
         return (self.commands[command].command.run_command(self, args))
+
+    def show_help(self):
+        lines = []
+
+        for name, item in self.commands.items():
+            left = f"{self.style.cyan(name)} {item.command.usage()}".rstrip()
+            lines.append((left, item.command.description))
+        width = max(text_width(left) for left, _ in lines)
+        print("\n".join(f"  {pad(left, width)}  {self.style.dim(description)}".rstrip() for left, description in lines))
+
+    def succeed(self, text: str):
+        print(self.style.ok(text))
+
+    def fail(self, text: str):
+        print(self.style.error(text))
+
+    def open_session(self, session_id: int):
+        """makes it the active one; its whole number is only useful to switch_session"""
+        self.active_session = session_id
+        self.prompt = self.prompt_session.replace("$session_id", f"{session_id:x}"[:8])
+
+    def leave_session(self):
+        self.active_session = None
+        self.prompt = self.prompt_base
+
+    def _complete(self):
+        """Tab: the end of the name of the command"""
+        typed = self.buffer.decode(errors="replace")
+        names = [name for name in ("help", *self.commands) if name.startswith(typed)]
+
+        if (not typed or not names or self.cursor < len(self.buffer)):
+            return
+        if (len(names) == 1):
+            self.buffer = bytearray(f"{names[0]} ".encode())
+        else:
+            self.display(self.style.dim("  ".join(names)))
+            self.buffer = bytearray(commonprefix(names).encode())
+        self.cursor = len(self.buffer)
 
     def user_input(self):
         val = non_blocking_read()
 
         if (val is None):
             return
-        
+
         if (val == b"\n" or val == b"\r"):
             print("\r\n", end="", flush=True)
             self.cursor = 0
@@ -94,14 +134,19 @@ class NetworkCLI(object):
             self.history[-1] = value
             self.history.append("")
             self.handle_input(value.strip())
+            self._drawn = None
             return
-        
+
+        if (val == b"\t"):
+            self._complete()
+            return
+
         if (val == b"\x1b"):
             seq = non_blocking_read()
 
             if (seq != b"["):
                 return
-            
+
             action = non_blocking_read()
 
             if (action == b"D" and self.cursor > 0):
@@ -114,7 +159,6 @@ class NetworkCLI(object):
                 if (self.history_cursor == 0):
                     self.history[-1] = self.buffer.decode()
                 self.history_cursor += 1
-                print('\r' + " " * (len(self.prompt) + len(self.buffer.decode())) + "\r" + self.prompt, end="")
                 self.buffer = bytearray(self.history[len(self.history) - 1 - self.history_cursor].encode())
                 self.cursor = len(self.buffer)
 
@@ -122,13 +166,12 @@ class NetworkCLI(object):
                 if (self.history_cursor == 0):
                     self.history[-1] = self.buffer.decode()
                 self.history_cursor -= 1
-                print('\r' + " " * (len(self.prompt) + len(self.buffer.decode())) + "\r" + self.prompt, end="")
                 self.buffer = bytearray(self.history[len(self.history) - 1 - self.history_cursor].encode())
                 self.cursor = len(self.buffer)
 
             if (action == b"3" and non_blocking_read() == b"~" and self.cursor < len(self.buffer)):
                 self.buffer.pop(self.cursor)
-            
+
         if (val == b"\xe0"):
             direction = non_blocking_read()
 
@@ -145,7 +188,6 @@ class NetworkCLI(object):
                 if (self.history_cursor == 0):
                     self.history[-1] = self.buffer.decode()
                 self.history_cursor += 1
-                print('\r' + " " * (len(self.prompt) + len(self.buffer.decode())) + "\r" + self.prompt, end="")
                 self.buffer = bytearray(self.history[len(self.history) - 1 - self.history_cursor].encode())
                 self.cursor = len(self.buffer)
 
@@ -153,19 +195,18 @@ class NetworkCLI(object):
                 if (self.history_cursor == 0):
                     self.history[-1] = self.buffer.decode()
                 self.history_cursor -= 1
-                print('\r' + " " * (len(self.prompt) + len(self.buffer.decode())) + "\r" + self.prompt, end="")
                 self.buffer = bytearray(self.history[len(self.history) - 1 - self.history_cursor].encode())
                 self.cursor = len(self.buffer)
-        
+
         if ((val == b"\x08" or val == b"\x7f") and self.cursor > 0):
             self.buffer.pop(self.cursor - 1)
             self.cursor -= 1
 
         try:
             decoded = val.decode()
-        except Exception as e:
+        except Exception:
             return
-        
+
         if (decoded.isprintable()):
             if (self.cursor == len(self.buffer)):
                 self.buffer.extend(val)
@@ -174,10 +215,18 @@ class NetworkCLI(object):
             self.cursor += 1
 
     def display(self, message):
-        print("\r" + ' ' * (len(self.buffer.decode()) + len(self.prompt)) + '\r' + message)
+        print(f"\r\033[K{message}")
+        self._drawn = None
 
     def draw(self):
-        print("\r" + " " * (len(self.buffer.decode()) + len(self.prompt) + 1) + "\r" + self.prompt + self.buffer.decode() + "\b" * (len(self.buffer) - self.cursor), end="", flush=True)
+        text = self.buffer.decode(errors="replace")
+        behind = len(self.buffer) - self.cursor
+        line = f"\r{self.prompt}{text}\033[K" + (f"\033[{behind}D" if behind else "")
+
+        # called at each frame: a line that did not change is not written again
+        if (line != self._drawn):
+            print(line, end="", flush=True)
+            self._drawn = line
 
     def update(self):
         self.client.update()
@@ -187,7 +236,7 @@ class NetworkCLI(object):
         self.client.events()
 
         if (not self.client.isopen()):
-            self.display("Lost connection to the server.")
+            self.display(self.style.error("Lost connection to the server."))
 
             self.running = False
 
@@ -200,38 +249,55 @@ class NetworkCLI(object):
         self.running = True
 
         if (private_key is not None):
-            self.client.write(JSONMessage({"action": "init_rsa", "data": {"key": PublicSecurityKey.generate(private_key).to_string()}}))
+            self.client.write(
+                JSONMessage(
+                    {"action": "init_rsa", "data": {"key": PublicSecurityKey.generate(private_key).to_string()}}
+                )
+            )
             Message.PRIVATE_KEY = private_key
 
             try:
                 message = JSONMessage.from_message(self.client.read())
             except ConnectionError as e:
-                print(f"lost connection to server during security initialisation. ({e})")
+                self.fail(f"lost connection to server during security initialisation. ({e})")
                 return
             except Exception as e:
-                print(f"failed to get and parse server security initialisation response. ({e})")
+                self.fail(f"failed to get and parse server security initialisation response. ({e})")
                 return
-    
-            if ("code" not in message.content or "action" not in message.content or "data" not in message.content or message.content["code"] != 0 or message.content["action"] != "init_rsa"):
+
+            if (
+                "code" not in message.content
+                or "action" not in message.content
+                or "data" not in message.content
+                or message.content["code"] != 0
+                or message.content["action"] != "init_rsa"
+            ):
                 raise ConnectionError("security initialisation with server failed")
-            
+
 
         self.client.write(JSONMessage({"action": "hello", "data": {}}))
 
         try:
             message = JSONMessage.from_message(self.client.read())
         except ConnectionError as e:
-            print(f"lost connection to server during handcheck. ({e})")
+            self.fail(f"lost connection to server during handcheck. ({e})")
             return
         except Exception as e:
-            print(f"failed to get and parse server handcheck response. ({e})")
+            self.fail(f"failed to get and parse server handcheck response. ({e})")
             return
 
-        if ("code" not in message.content or "action" not in message.content or "data" not in message.content or message.content["code"] != 0 or message.content["action"] != "hello"):
+        if (
+            "code" not in message.content
+            or "action" not in message.content
+            or "data" not in message.content
+            or message.content["code"] != 0
+            or message.content["action"] != "hello"
+        ):
             raise ConnectionError("handcheck with server failed")
 
         if ("msg" in message.content["data"]):
-            print(message.content["data"]["msg"])
+            print(self.style.dim(message.content["data"]["msg"]))
+        print(f"Type {self.style.cyan('help')} for the commands, {self.style.cyan('quit')} to leave.")
 
         while (self.running):
             if (not self.events()):

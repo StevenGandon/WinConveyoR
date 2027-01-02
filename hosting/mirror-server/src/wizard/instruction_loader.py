@@ -1,6 +1,7 @@
 from xml.etree import ElementTree
 
-class InstructionArgumentDef(object):
+
+class InstructionArgumentDef:
     def __init__(self, name, /, is_list = False, list_size = -1, label =  None):
         self.name = name
         self.is_list = is_list
@@ -28,7 +29,7 @@ class InstructionArgumentDef(object):
 
         return InstructionArgumentDef(name, is_list=is_list, list_size=list_size)
 
-class InstructionLoader(object):
+class InstructionLoader:
     def __init__(self):
         self.instructions_set = {}
         self.data_types = {}
@@ -46,12 +47,12 @@ class InstructionLoader(object):
         try:
             tree: ElementTree = ElementTree.parse(file)
         except Exception as e:
-            raise ValueError(f"Failed to parse {file}, {e}")
+            raise ValueError(f"Failed to parse {file}, {e}") from e
 
         root = tree.getroot()
 
         if (root.tag != "wizard"):
-            raise ValueError(f"Root tag should be 'wizard'.")
+            raise ValueError("Root tag should be 'wizard'.")
 
         for item in root:
             if (item.tag == "typedef"):
@@ -63,10 +64,14 @@ class InstructionLoader(object):
                     is_str = typedef.attrib.get("is_str", "no").lower()
 
                     if (is_str != "yes" and is_str != "no"):
-                        raise ValueError(f"Invalid attribute, is_str should only be 'yes' or 'no', for typedef '{name}'.")
+                        raise ValueError(
+                            f"Invalid attribute, is_str should only be 'yes' or 'no', for typedef '{name}'."
+                        )
 
                     if ("[" in name or "]" in name):
-                        raise ValueError(f"Invalid characters in typename '{name}', '[' and ']' can't be used in type name.")
+                        raise ValueError(
+                            f"Invalid characters in typename '{name}', '[' and ']' can't be used in type name."
+                        )
 
                     if (not size.isnumeric()):
                         raise ValueError(f"Invalid size in type, got {size}, but expected a numeric value.")
@@ -112,12 +117,15 @@ class InstructionLoader(object):
                     for arg in instruction:
                         if (arg.tag != "arg"):
                             raise ValueError(f"Invalid tag in instruction {name} '{arg.tag}'.")
-                        
+
                         type_name = arg.attrib.get("type", "")
                         label = arg.attrib.get("label", None)
 
                         if (label is None):
-                            print(f"warning: argument '{type_name}' of '{name}' has no label, it will cause an assertion if used to generate wizard.")
+                            print(
+                                f"warning: argument '{type_name}' of '{name}' has no label,"
+                                " it will cause an assertion if used to generate wizard."
+                            )
 
                         temp = InstructionArgumentDef.from_string(type_name)
                         temp.label = label

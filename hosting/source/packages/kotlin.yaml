@@ -1,0 +1,31 @@
+name: kotlin
+description: "Kotlin compiler (needs Java)"
+homepage: https://github.com/JetBrains/kotlin
+license: "Apache-2.0"
+license_url: https://raw.githubusercontent.com/JetBrains/kotlin/v{version}/license/LICENSE.txt
+
+layout: tree
+commands:
+  kotlin:
+    windows: "bin/kotlin.bat"
+    linux: "bin/kotlin"
+  kotlinc:
+    windows: "bin/kotlinc.bat"
+    linux: "bin/kotlinc"
+
+depends:
+  - temurin
+
+# arguments of the smoke test, [--version] by default
+test:
+  kotlin: ["-version"]
+  kotlinc: ["-version"]
+
+urls:
+  windows: https://github.com/JetBrains/kotlin/releases/download/v{version}/kotlin-compiler-{version}.zip
+  linux: https://github.com/JetBrains/kotlin/releases/download/v{version}/kotlin-compiler-{version}.zip
+
+versions:
+  "2.5.0":
+    windows: "eed3e0c994d7588d27f74e80c5623a97118006d78ed2c5bb756af97903815a27"
+    linux: "eed3e0c994d7588d27f74e80c5623a97118006d78ed2c5bb756af97903815a27"

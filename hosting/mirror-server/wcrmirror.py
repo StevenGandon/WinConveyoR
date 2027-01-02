@@ -1,24 +1,53 @@
 #!/usr/bin/python3
 
-from sys import exit
-from sys import argv
+import sys
+from base64 import b64decode
+from hashlib import sha256
+from hmac import compare_digest
+from json import dumps
 from os import environ, mkdir
-from os.path import join, isdir
+from os.path import isdir, join
+from sys import argv, exit
+from time import sleep
+
+from dotenv import find_dotenv, load_dotenv
 from src import *
 from src.arghandler import *
-from dotenv import load_dotenv, find_dotenv
-from json import dumps
-from hashlib import sha256
-from base64 import b64decode
-
-import sys
 
 load_dotenv(find_dotenv(usecwd=True))
+
+USAGE = """Usage: wcrmirror [--host=<address>] [--port=<port>]
+
+Serves the packages of a folder with the WCR protocol, on 0.0.0.0:1674 by default.
+
+Settings (environment variables, or a .env file):
+  WCR_DIR        folder of the packages (default: the current one)
+  WCR_PASSWORD   password of the administrators
+  WCR_ACCESS     access key of the clients
+  WCR_RSA        private key made by wcrgenkey, to encrypt the exchanges
+  WCR_RSA_PASS   password of this key"""
+
+SERVER_BANNER = "\n".join((
+    "******************************",
+    "*                            *",
+    "*      wcr source server     *",
+    "*                            *",
+    "******************************"
+))
 
 FLAG_ADMIN = (1 << 0)
 FLAG_USER = (1 << 1)
 
-class Router(object):
+def _password_matches(variable: str, given) -> bool:
+    if (not environ.get(variable)):
+        return (True)
+    if (compare_digest(str(given).encode(), environ[variable].encode())):
+        return (True)
+
+    sleep(1) # slows down guessing, only this client waits
+    return (False)
+
+class Router:
     def __init__(self):
         self._routes = {
             "default": lambda *args, **kwargs: print(*args, **kwargs)
@@ -56,12 +85,12 @@ class WCRHandler(Handler):
     def message(self, client, server, message):
         try:
             message = JSONMessage.from_message(message)
-        except Exception as e:
+        except Exception:
             return self.error(client, server, "failed to parse json message.")
 
         if ("action" not in message.content or "data" not in message.content):
             return self.error(client, server, "missing fields in json.")
-        
+
         try:
             self._router.route(message.content["action"], client, server, message)
         except Exception as e:
@@ -81,7 +110,7 @@ def protected_route(flags = FLAG_ADMIN):
                 }))
 
                 return
-            
+
             session_id = message.content["data"]["session_id"]
 
             if (session_id not in server.sessions):
@@ -105,7 +134,7 @@ def protected_route(flags = FLAG_ADMIN):
                 }))
 
                 return
-            
+
             if (not server.sessions[session_id].has_flags(flags)):
                 client.write(JSONMessage({
                     "action": message.content["action"],
@@ -132,7 +161,7 @@ def route_init_rsa(client: Client, server: Server, message: JSONMessage):
         }))
 
         return
-    
+
 
     client.set_public_key(PublicSecurityKey.from_string(message.content["data"]["key"]))
 
@@ -145,13 +174,17 @@ def route_init_rsa(client: Client, server: Server, message: JSONMessage):
         }))
 
 def route_hello(client: Client, server: Server, message: JSONMessage):
-    client.write(JSONMessage({
-        "action": message.content["action"],
-        "data": {
-            "msg": "******************************\n*                            *\n*      wcr source server     *\n*                            *\n******************************"
-        },
-        "code": 0
-    }))
+    client.write(
+        JSONMessage(
+            {
+                "action": message.content["action"],
+                "data": {
+                    "msg": SERVER_BANNER
+                },
+                "code": 0,
+            }
+        )
+    )
 
 def route_goodbye(client: Client, server: Server, message: JSONMessage):
     client.write(JSONMessage({
@@ -186,7 +219,7 @@ def route_connect(client: Client, server: Server, message: JSONMessage):
 
         return
 
-    if ("WCR_PASSWORD" in environ and message.content["data"]["password"] != environ["WCR_PASSWORD"]):
+    if (not _password_matches("WCR_PASSWORD", message.content["data"]["password"])):
         client.write(JSONMessage({
             "action": message.content["action"],
             "data": {
@@ -197,7 +230,9 @@ def route_connect(client: Client, server: Server, message: JSONMessage):
 
         return
 
-    S = Session(client, session_instance=MirrorServer("." if "WCR_DIR" not in environ else environ["WCR_DIR"], load=True))
+    S = Session(
+        client, session_instance=MirrorServer("." if "WCR_DIR" not in environ else environ["WCR_DIR"], load=True)
+    )
     S.set_flags(FLAG_ADMIN | FLAG_USER)
 
     server.sessions[S.get_id()] = S
@@ -223,7 +258,7 @@ def route_user(client: Client, server: Server, message: JSONMessage):
 
         return
 
-    if ("WCR_ACCESS" in environ and message.content["data"]["password"] != environ["WCR_ACCESS"]):
+    if (not _password_matches("WCR_ACCESS", message.content["data"]["password"])):
         client.write(JSONMessage({
             "action": message.content["action"],
             "data": {
@@ -234,7 +269,9 @@ def route_user(client: Client, server: Server, message: JSONMessage):
 
         return
 
-    S = Session(client, session_instance=MirrorServer("." if "WCR_DIR" not in environ else environ["WCR_DIR"], load=True))
+    S = Session(
+        client, session_instance=MirrorServer("." if "WCR_DIR" not in environ else environ["WCR_DIR"], load=True)
+    )
     S.set_flags(FLAG_USER)
 
     server.sessions[S.get_id()] = S
@@ -258,7 +295,16 @@ def route_get_hash(client: Client, server: Server, message: JSONMessage, /, sess
 def route_get_listing(client: Client, server: Server, message: JSONMessage, /, session: Session = None):
     session.session_instance.load()
 
-    client.write(Message(Message.MAGIC, 0x00, '\r\n'.join(f"{item.name} {item.latest} {item.hash}" for item in session.session_instance.packages.values())))
+    client.write(
+        Message(
+            Message.MAGIC,
+            0x00,
+            '\r\n'.join(
+                f"{item.name} {item.latest} {item.hash}" for item in session.session_instance.packages.values()
+            ),
+        )
+    )
+
 
 @protected_route(FLAG_USER)
 def route_get_package_listing(client: Client, server: Server, message: JSONMessage, /, session: Session = None):
@@ -272,7 +318,7 @@ def route_get_package_listing(client: Client, server: Server, message: JSONMessa
         }))
 
         return
-    
+
     session.session_instance.load()
 
     if (message.content["data"]["package_name"] not in session.session_instance.packages):
@@ -291,7 +337,18 @@ def route_get_package_listing(client: Client, server: Server, message: JSONMessa
 
     package.load()
 
-    client.write(Message(Message.MAGIC, 0x00, '\r\n'.join(f"{item.version} {item.architecture} {item.machine} {sha256(str(item.location).encode(errors='replace')).hexdigest()}" for item in package.listing.values())))
+    client.write(
+        Message(
+            Message.MAGIC,
+            0x00,
+            '\r\n'.join(
+                f"{item.version} {item.architecture} {item.machine} "
+                f"{sha256(str(item.location).encode(errors='replace')).hexdigest()}"
+                for item in package.listing.values()
+            ),
+        )
+    )
+
 
 @protected_route(FLAG_USER)
 def route_get_package_metadata(client: Client, server: Server, message: JSONMessage, /, session: Session = None):
@@ -305,7 +362,7 @@ def route_get_package_metadata(client: Client, server: Server, message: JSONMess
         }))
 
         return
-    
+
     if ("location_hash" not in message.content["data"]):
         client.write(JSONMessage({
             "action": message.content["action"],
@@ -316,7 +373,7 @@ def route_get_package_metadata(client: Client, server: Server, message: JSONMess
         }))
 
         return
-    
+
     session.session_instance.load()
 
     if (message.content["data"]["package_name"] not in session.session_instance.packages):
@@ -353,7 +410,7 @@ def route_get_package_metadata(client: Client, server: Server, message: JSONMess
         }))
 
         return
-    
+
     package_listing.load()
 
     client.write(Message(Message.MAGIC, 0x00, dumps(package_listing.package_data)))
@@ -440,15 +497,35 @@ def route_get_file(client: Client, server: Server, message: JSONMessage, /, sess
 def route_write(client: Client, server: Server, message: JSONMessage, /, session: Session = None):
     session.session_instance.write()
 
-    client.write(JSONMessage({
-        "action": message.content["action"],
-        "data": {
-            "msg": "ok",
-            "edited_package_count": len(tuple(filter(lambda x: x.loaded, session.session_instance.packages.values()))),
-            "edited_instance_count": len(tuple(filter(lambda x: x.loaded, sum([list(item.listing.values()) for item in session.session_instance.packages.values() if item.loaded], []))))
-        },
-        "code": 0
-    }))
+    client.write(
+        JSONMessage(
+            {
+                "action": message.content["action"],
+                "data": {
+                    "msg": "ok",
+                    "edited_package_count": len(
+                        tuple(filter(lambda x: x.loaded, session.session_instance.packages.values()))
+                    ),
+                    "edited_instance_count": len(
+                        tuple(
+                            filter(
+                                lambda x: x.loaded,
+                                sum(
+                                    [
+                                        list(item.listing.values())
+                                        for item in session.session_instance.packages.values()
+                                        if item.loaded
+                                    ],
+                                    [],
+                                ),
+                            )
+                        )
+                    ),
+                },
+                "code": 0,
+            }
+        )
+    )
 
 @protected_route(FLAG_ADMIN)
 def route_new_pkg_listing(client: Client, server: Server, message: JSONMessage, /, session: Session = None):
@@ -578,7 +655,7 @@ def route_purge_pkg_listing(client: Client, server: Server, message: JSONMessage
         }))
 
         return
-    
+
     if (not session.session_instance.has_package_register(message.content["data"]["package_name"])):
         client.write(JSONMessage({
             "action": message.content["action"],
@@ -611,7 +688,7 @@ def route_remove_pkg_listing(client: Client, server: Server, message: JSONMessag
         }))
 
         return
-    
+
     if (not session.session_instance.has_package_register(message.content["data"]["package_name"])):
         client.write(JSONMessage({
             "action": message.content["action"],
@@ -665,7 +742,7 @@ def route_add_pkg(client: Client, server: Server, message: JSONMessage, /, sessi
         }))
 
         return
-    
+
     if ("package_archive" not in message.content["data"]):
         client.write(JSONMessage({
             "action": message.content["action"],
@@ -678,14 +755,17 @@ def route_add_pkg(client: Client, server: Server, message: JSONMessage, /, sessi
         return
 
     new_package = session.session_instance.add_package_register(message.content["data"]["package_data"]["package"])
-    name = f"{message.content['data']['package_data']['package']}-{message.content['data']['package_data']['version']}-{message.content['data']['package_data']['architecture']}-{message.content['data']['package_data']['machine']}.tar.gz"
+    package = message.content["data"]["package_data"]
+    name = f"{package['package']}-{package['version']}-{package['architecture']}-{package['machine']}.tar.gz"
 
     if (not isdir(join(session.session_instance.location, "temp"))):
         mkdir(join(session.session_instance.location, "temp"))
     with open(join(session.session_instance.location, "temp", name), 'wb+') as fp:
         fp.write(b64decode(message.content["data"]["package_archive"]))
 
-    listing = new_package.add_package_listing(message.content["data"]["package_data"], join(session.session_instance.location, "temp", name))
+    new_package.add_package_listing(
+        message.content["data"]["package_data"], join(session.session_instance.location, "temp", name)
+    )
 
     client.write(JSONMessage({
         "action": message.content["action"],
@@ -721,12 +801,11 @@ def route_add_pkg_binary(client: Client, server: Server, message: JSONMessage, /
 
     archive_size = message.content["data"]["archive_size"]
     new_package = session.session_instance.add_package_register(message.content["data"]["package_data"]["package"])
-    name = f"{message.content['data']['package_data']['package']}-{message.content['data']['package_data']['version']}-{message.content['data']['package_data']['architecture']}-{message.content['data']['package_data']['machine']}.tar.gz"
+    package = message.content["data"]["package_data"]
+    name = f"{package['package']}-{package['version']}-{package['architecture']}-{package['machine']}.tar.gz"
 
     if (not isdir(join(session.session_instance.location, "temp"))):
         mkdir(join(session.session_instance.location, "temp"))
-
-    client._busy = True
 
     client.write(JSONMessage({
         "action": message.content["action"],
@@ -739,9 +818,7 @@ def route_add_pkg_binary(client: Client, server: Server, message: JSONMessage, /
     filepath = join(session.session_instance.location, "temp", name)
     client.read_raw_to_file(archive_size, filepath)
 
-    client._busy = False
-
-    listing = new_package.add_package_listing(message.content["data"]["package_data"], filepath)
+    new_package.add_package_listing(message.content["data"]["package_data"], filepath)
 
     client.write(JSONMessage({
         "action": message.content["action"],
@@ -767,6 +844,7 @@ def route_disconnect(client: Client, server: Server, message: JSONMessage, /, se
 
 
 def main():
+    style = Style.detect(sys.stdout)
     argsettings = ArgumentParserSettings(1, 1)
 
     argsettings.define_argument(str, "program")
@@ -787,35 +865,33 @@ def main():
         return (1)
 
     if ("-h" in argparser.options or "--help" in argparser.options or "-?" in argparser.options):
-        help_message = f"Usage: $prgm_name [options] $args\nOptions:\n$options"
-        args = ''.join(str(item.name) if i < argsettings.min_argv - 1 else f"({item.name})" for i, item in enumerate(argsettings.arguments[1:]))
-        options = '  ' + '\n  '.join(item.name for item in (list(argsettings.parameters.values()) + list(argsettings.options.values())))
-
-        print(help_message.replace("$prgm_name", str(argparser.arguments[0].value)).replace("$args", args).replace("$options", options))
+        print(USAGE)
         return (0)
 
-    if ("WCR_PASSWORD" not in environ):
-        print("warning: no password set anyone can edit.")
-    if ("WCR_ACCESS" not in environ):
-        print("warning: no access key set anyone can download packages.")
+    if (not environ.get("WCR_PASSWORD")):
+        print(style.warning("warning: no password set anyone can edit."))
+    if (not environ.get("WCR_ACCESS")):
+        print(style.warning("warning: no access key set anyone can download packages."))
     if ("WCR_RSA" not in environ):
-        print("warning: no rsa encryption, requests are plain text.")
+        print(style.warning("warning: no rsa encryption, requests are plain text."))
     if ("WCR_RSA_PASS" not in environ):
-        print("warning: no rsa key password, using 'None' as password.")
+        print(style.warning("warning: no rsa key password, using 'None' as password."))
     if ("WCR_DIR" not in environ):
-        print("warning: no directory path given for source server data using '.'.")
+        print(style.warning("warning: no directory path given for source server data using '.'."))
 
     try:
         if ("WCR_RSA" in environ):
             Message.PRIVATE_KEY = PrivateSecurityKey.from_file(environ["WCR_RSA"], environ.get("WCR_RSA_PASS"))
     except Exception as e:
-        print(f"failed to load rsa key. ({e})")
+        print(style.error(f"failed to load rsa key. ({e})"))
         return (1)
 
     try:
-        S = Server("0.0.0.0" if "--host" not in argparser.parameters else argparser.parameters["--host"].value, 1674 if "--port" not in argparser.parameters else argparser.parameters["--port"].value)
+        host = argparser.parameters["--host"].value if "--host" in argparser.parameters else "0.0.0.0"
+        port = argparser.parameters["--port"].value if "--port" in argparser.parameters else 1674
+        S = Server(host, port)
     except ConnectionError as e:
-        print(f"failed to create server. ({e})")
+        print(style.error(f"failed to create server. ({e})"))
         return (1)
     R = Router()
 
@@ -843,6 +919,7 @@ def main():
     R.add_route("goodbye", route_goodbye)
 
     S.set_handler(WCRHandler(R))
+    print(style.ok(f"listening on {host}:{port}"), flush=True)
     S.run()
 
     S.close()

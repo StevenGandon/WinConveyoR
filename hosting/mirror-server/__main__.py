@@ -2,6 +2,7 @@ from sys import exit
 
 from src import *
 
+
 def main() -> int:
     ms = MirrorServer(".")
     ms.load()

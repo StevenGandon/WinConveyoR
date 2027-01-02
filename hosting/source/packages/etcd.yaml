@@ -1,0 +1,23 @@
+name: etcd
+description: "A distributed, reliable key-value store for the most critical data of a distributed system"
+homepage: https://etcd.io/
+license: "Apache-2.0"
+license_url: https://raw.githubusercontent.com/etcd-io/etcd/v{version}/LICENSE
+
+layout: bin
+commands:
+  - etcd
+  - etcdctl
+
+# arguments of the smoke test, [--version] by default
+test:
+  etcdctl: [version]
+
+urls:
+  windows: https://github.com/etcd-io/etcd/releases/download/v{version}/etcd-v{version}-windows-amd64.zip
+  linux: https://github.com/etcd-io/etcd/releases/download/v{version}/etcd-v{version}-linux-amd64.tar.gz
+
+versions:
+  "3.7.5":
+    windows: "48c4cf4a13823cef7715c13de14e1709c555476c3eb5d47944fcb942ee926b4b"
+    linux: "c94423a71b2fd7ce4f291968ae7d7bc76194ee16b99d2d8a83001f25f64712b4"

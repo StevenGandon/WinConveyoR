@@ -1,5 +1,5 @@
 {
-  "name": "package-hub",
+  "name": "winconveyor-gui",
   "private": true,
   "license": "SEE LICENSE IN ../LICENSE",
   "author": "The WinConveyoR contributors",
@@ -8,18 +8,20 @@
   "main": "electron/main.js",
   "scripts": {
     "dev": "npx electron electron/main.js",
-    "build": "tsc && vite build",
+    "build": "tsc -b && vite build",
     "lint": "eslint .",
+    "typecheck": "tsc -b",
     "preview": "vite preview",
     "electron:dev": "concurrently --kill-others \"vite\" \"node electron/wait-and-launch.cjs\"",
-    "electron:build": "vite build && electron-builder"
+    "electron:build": "npm run build && electron-builder",
+    "test": "vitest run --coverage",
+    "test:app": "node tests/app.cjs"
   },
   "dependencies": {
     "@radix-ui/react-progress": "^1.1.10",
     "@radix-ui/react-slot": "^1.3.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
-    "electron-is-dev": "^2.0.0",
     "lucide-react": "^0.344.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
@@ -29,9 +31,12 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.9.1",
+    "@testing-library/react": "^16.3.3",
+    "@testing-library/user-event": "^14.6.15",
     "@types/react": "^18.3.5",
     "@types/react-dom": "^18.3.0",
     "@vitejs/plugin-react": "^4.3.1",
+    "@vitest/coverage-v8": "^5.1.2",
     "autoprefixer": "^10.4.18",
     "concurrently": "^8.2.2",
     "electron": "^43.0.0",
@@ -40,16 +45,20 @@
     "eslint-plugin-react-hooks": "^5.1.0-rc.0",
     "eslint-plugin-react-refresh": "^0.4.11",
     "globals": "^15.9.0",
+    "jsdom": "^31.3.0",
+    "playwright-core": "^1.56.0",
     "postcss": "^8.4.35",
     "tailwindcss": "^3.4.1",
     "typescript": "^5.5.3",
     "typescript-eslint": "^8.3.0",
-    "vite": "^7.0.0"
+    "vite": "^7.0.0",
+    "vitest": "^5.1.2"
   },
   "build": {
     "appId": "com.winconveyor.app",
     "productName": "WinConveyoR",
-    "icon": "build/icon.png",
+    "publish": null,
+    "icon": "../assets/icon.png",
     "directories": {
       "output": "dist-electron"
     },
@@ -57,9 +66,61 @@
       "dist/**/*",
       "electron/**/*"
     ],
+    "extraResources": [
+      {
+        "from": "../assets/icon.png",
+        "to": "icon.png"
+      }
+    ],
     "win": {
       "target": "nsis",
-      "icon": "build/icon.ico"
+      "icon": "../assets/icon.ico",
+      "extraResources": [
+        {
+          "from": "../dist/windows-amd64/bin/wcr.exe",
+          "to": "bin/wcr.exe"
+        }
+      ],
+      "artifactName": "WinConveyoR-GUI-windows-amd64-setup.${ext}"
+    },
+    "linux": {
+      "target": "AppImage",
+      "category": "System",
+      "extraResources": [
+        {
+          "from": "../dist/linux-amd64/bin/wcr",
+          "to": "bin/wcr"
+        }
+      ],
+      "artifactName": "WinConveyoR-GUI-linux-amd64.${ext}"
+    },
+    "mac": {
+      "target": "dmg",
+      "icon": "../assets/logo.png",
+      "extraResources": [
+        {
+          "from": "../dist/macos-arm64/bin/wcr",
+          "to": "bin/wcr"
+        }
+      ],
+      "artifactName": "WinConveyoR-GUI-macos-arm64.${ext}",
+      "identity": "-"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "license": "../LICENSE"
+    }
+  },
+  "overrides": {
+    "tar": "^8.2.3",
+    "app-builder-lib": {
+      "minimatch": "^11.0.31",
+      "semver": "^7.8.6"
+    },
+    "@electron/universal": {
+      "minimatch": "^11.0.31"
     }
   }
 }

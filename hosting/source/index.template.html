@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WinConveyoR package source</title>
+<style>
+:root { color-scheme: light dark; }
+body { font: 16px/1.5 system-ui, sans-serif; max-width: 60rem; margin: 2rem auto; padding: 0 1rem; }
+pre { padding: 1rem; border: 1px solid #8886; border-radius: 6px; overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: .4rem .6rem; border-bottom: 1px solid #8884; vertical-align: top; }
+</style>
+</head>
+<body>
+<h1>WinConveyoR package source</h1>
+<p>This server hosts @COUNT@ packages for <a href="https://github.com/StevenGandon/WinConveyoR">WinConveyoR</a>.
+Add it to your configuration file, then synchronise:</p>
+<pre>source=http <span id="url">http://this-server</span></pre>
+<pre>wcr update
+wcr search ripgrep
+wcr install ripgrep</pre>
+<table>
+<thead><tr><th>Package</th><th>Version</th><th>Platforms</th><th>Description</th></tr></thead>
+<tbody>
+@ROWS@
+</tbody>
+</table>
+<p>Machine-readable list: <a href="index.json">index.json</a></p>
+<script>document.getElementById("url").textContent = location.origin;</script>
+</body>
+</html>

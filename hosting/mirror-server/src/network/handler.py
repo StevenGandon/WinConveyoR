@@ -1,6 +1,7 @@
 from .message import Message
 
-class Handler(object):
+
+class Handler:
     def __init__(self):
         pass
 

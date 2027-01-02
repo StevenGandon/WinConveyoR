@@ -45,7 +45,7 @@ interface SidebarProps {
 
 const Sidebar: React.FC<SidebarProps> = ({ activePage, onNavigate }) => {
   const { installedPackages, updatablePackages } = usePackages();
-  const { user, logout } = useAuth();
+  const { token, user, logout } = useAuth();
   const { settings, toggleTheme } = useSettings();
 
   const themeMeta = {
@@ -114,11 +114,11 @@ const Sidebar: React.FC<SidebarProps> = ({ activePage, onNavigate }) => {
           isActive={activePage === 'settings'}
           onClick={() => onNavigate('settings')}
         />
-        {user && (
+        {token && (
           <div className="flex items-center justify-between px-3 py-2 mt-2 rounded-md bg-wc-bg dark:bg-wc-card-dark">
             <div className="flex items-center min-w-0">
               <User size={16} className="text-wc-muted dark:text-wc-muted-dark mr-2 flex-shrink-0" />
-              <span className="text-sm text-wc-fg dark:text-wc-fg-dark truncate">{user.username}</span>
+              <span className="text-sm text-wc-fg dark:text-wc-fg-dark truncate">{user?.username ?? "Hub unreachable"}</span>
             </div>
             <button
               onClick={logout}

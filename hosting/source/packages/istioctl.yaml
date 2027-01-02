@@ -1,0 +1,22 @@
+name: istioctl
+description: "Configuration command line utility for service operators to debug and diagnose their Istio mesh"
+homepage: https://istio.io/latest/docs/reference/commands/istioctl/
+license: "Apache-2.0"
+license_url: https://raw.githubusercontent.com/istio/istio/{version}/LICENSE
+
+layout: bin
+commands:
+  - istioctl
+
+# arguments of the smoke test, [--version] by default
+test:
+  istioctl: ["--help"]
+
+urls:
+  windows: https://github.com/istio/istio/releases/download/{version}/istioctl-{version}-win.zip
+  linux: https://github.com/istio/istio/releases/download/{version}/istioctl-{version}-linux-amd64.tar.gz
+
+versions:
+  "1.32.2":
+    windows: "b57d524f597c811acae0c69d092e47e7f2c2fe99a89171a0cdd315904e3abd1d"
+    linux: "c227513cc33f90c84c303d50642eee987c3a9081a1a07ed8a989625503abc9e1"

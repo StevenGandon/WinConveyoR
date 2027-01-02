@@ -1,0 +1,21 @@
+name: chart-testing
+description: "Tool for testing Helm charts. It is meant to be used for linting and testing pull requests. It automatically detects charts changed against the target branch"
+homepage: https://github.com/helm/chart-testing/
+license: "Apache-2.0"
+
+layout: bin
+commands:
+  - ct
+
+# arguments of the smoke test, [--version] by default
+test:
+  ct: [version]
+
+urls:
+  windows: https://github.com/helm/chart-testing/releases/download/v{version}/chart-testing_{version}_windows_amd64.zip
+  linux: https://github.com/helm/chart-testing/releases/download/v{version}/chart-testing_{version}_linux_amd64.tar.gz
+
+versions:
+  "3.15.0":
+    windows: "6499089288d39d818cc0d49b22593b1167a04d5ee25321940f2b7b4d8903a6d7"
+    linux: "467561730f25fe09d5e6cd09a3e1f6aa759871c657a57602947c716d9be2c583"

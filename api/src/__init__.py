@@ -1,4 +1,5 @@
 from fastapi import APIRouter
+
 from api.src.v1 import router as v1_router
 
 api_router = APIRouter()

@@ -1,4 +1,4 @@
-class WizardInstruction(object):
+class WizardInstruction:
     _OP_SIZE = 0x2
 
     def __init__(self, opcode: int, args: list):
@@ -6,8 +6,8 @@ class WizardInstruction(object):
         self.args = args
 
     def get_size(self):
-        return (self._OP_SIZE + sum(map(lambda x: x.get_size(), self.args)))
-    
+        return (self._OP_SIZE + sum(x.get_size() for x in self.args))
+
     def to_bytes(self, parent):
         content = bytearray()
 

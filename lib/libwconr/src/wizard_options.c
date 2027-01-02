@@ -60,7 +60,7 @@ int wizard_read_options(struct _wizard_vm_s *vm, struct _wizard_ctx_s *ctx,
                         struct wizard_option_s **out, size_t *count)
 {
     const struct _wizard_section_entry_raw_s *section;
-    struct options_acc_s acc = { NULL, 0 };
+    struct options_acc_s acc = {NULL, 0};
 
     if (!out || !count)
         return (-1);

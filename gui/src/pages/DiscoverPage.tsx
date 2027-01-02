@@ -1,7 +1,7 @@
 import { useState, useMemo, useEffect } from 'react';
 import { Search, Package as PackageIcon, Download, Info, Settings2 } from 'lucide-react';
 import { useCli } from '../context/CliContext';
-import type { InstallOptions, PackageOption } from '../context/CliContext';
+import type { InstallOptions, PackageOption, PackageVariant } from '../context/CliContext';
 import InstallOptionsDialog from '../components/install/InstallOptionsDialog';
 import { usePackages } from '../context/PackageContext';
 import { logActivity } from '../services/activity';
@@ -15,7 +15,7 @@ const DiscoverPage: React.FC = () => {
   const { busy, runInstall, runOptions, runInfo } = useCli();
   const [optionsTarget, setOptionsTarget] = useState<{ name: string; options: PackageOption[] } | null>(null);
   const { installedPackages, updatablePackages, availablePackages, discoverQuery, setDiscoverQuery, refreshInstalled, loadAvailable } = usePackages();
-  const [infoVariants, setInfoVariants] = useState<{ version: string; arch: string; machine: string }[] | null>(null);
+  const [infoVariants, setInfoVariants] = useState<PackageVariant[] | null>(null);
   const [infoTarget, setInfoTarget] = useState('');
   const [infoLoading, setInfoLoading] = useState(false);
   const [loading, setLoading] = useState(availablePackages.length === 0);
@@ -25,7 +25,7 @@ const DiscoverPage: React.FC = () => {
       setLoading(true);
       loadAvailable().finally(() => setLoading(false));
     }
-  }, []);
+  }, [availablePackages.length, loadAvailable]);
 
   const filtered = useMemo(() => {
     if (!discoverQuery.trim()) return availablePackages;
@@ -36,7 +36,7 @@ const DiscoverPage: React.FC = () => {
   const doInstall = async (name: string, opts?: InstallOptions) => {
     const result = await runInstall(name, opts);
     if (result.code === 0) {
-      logActivity('installed', name, result.version);
+      logActivity('installed', name.split(':')[0], result.version);
       await refreshInstalled();
     }
   };
@@ -64,17 +64,14 @@ const DiscoverPage: React.FC = () => {
     setInfoTarget(name);
     setInfoVariants(null);
     setInfoLoading(true);
-    try {
-      const output = await runInfo(name);
-      const match = output.match(/\[.*\]/s);
-      setInfoVariants(match ? JSON.parse(match[0]) : []);
-    } catch {
-      setInfoVariants([]);
-    } finally {
-      setInfoLoading(false);
-    }
+    setInfoVariants(await runInfo(name));
+    setInfoLoading(false);
   };
 
+  const runsHere = (variant: PackageVariant) =>
+    variant.machine === 'any' || variant.machine === window.electronAPI?.machine;
+  const isVersionInstalled = (name: string, version: string) =>
+    installedPackages.some(p => p.name === name && p.version === version);
   const isInstalled = (name: string) => installedPackages.some(p => p.name === name);
   const isUpdatable = (name: string) => updatablePackages.some(p => p.name === name);
 
@@ -150,6 +147,7 @@ const DiscoverPage: React.FC = () => {
                       <th className="text-left py-2 pr-4 text-xs font-medium text-wc-muted dark:text-wc-muted-dark uppercase tracking-wider">Version</th>
                       <th className="text-left py-2 pr-4 text-xs font-medium text-wc-muted dark:text-wc-muted-dark uppercase tracking-wider">Architecture</th>
                       <th className="text-left py-2 text-xs font-medium text-wc-muted dark:text-wc-muted-dark uppercase tracking-wider">Machine</th>
+                      <th className="w-28"><span className="sr-only">Install</span></th>
                     </tr>
                   </thead>
                   <tbody>
@@ -160,6 +158,21 @@ const DiscoverPage: React.FC = () => {
                         </td>
                         <td className="py-2 pr-4 text-wc-fg dark:text-wc-fg-dark">{v.arch}</td>
                         <td className="py-2 text-wc-fg dark:text-wc-fg-dark">{v.machine}</td>
+                        <td className="py-1 text-right">
+                          {isVersionInstalled(infoTarget, v.version) ? (
+                            <Badge variant="success" size="sm">Installed</Badge>
+                          ) : runsHere(v) && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => handleInstall(`${infoTarget}:${v.version}`)}
+                              disabled={busy}
+                              aria-label={`Install ${infoTarget} ${v.version}`}
+                            >
+                              Install
+                            </Button>
+                          )}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -235,7 +248,7 @@ const DiscoverPage: React.FC = () => {
                       </p>
                     </div>
                   </div>
-                  <div className="mt-auto px-4 pb-4 flex justify-end space-x-2">
+                  <div className="mt-auto px-4 pb-4 flex flex-wrap justify-end gap-2">
                     <Button
                       variant="outline"
                       size="sm"

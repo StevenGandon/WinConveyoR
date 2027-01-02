@@ -1,7 +1,8 @@
 from copy import deepcopy
 
+
 def default_json_payload_filler(payload, args):
-    class StackEntry(object):
+    class StackEntry:
         def __init__(self, parent, item):
             self.parent = parent
             self.item = item
@@ -9,7 +10,12 @@ def default_json_payload_filler(payload, args):
         def get(self):
             return (self.parent, self.item)
 
-    stack = [StackEntry(payload.content, payload.content.items() if isinstance(payload.content, dict) else enumerate(payload.content))]
+    stack = [
+        StackEntry(
+            payload.content,
+            payload.content.items() if isinstance(payload.content, dict) else enumerate(payload.content),
+        )
+    ]
 
     while (stack):
         parent, values = stack.pop().get()
@@ -37,10 +43,10 @@ def network_command(payload, payload_filler, middlewares = []):
             try:
                 response = cli.client.read()
             except ConnectionError:
-                print("server connection close without giving a response.")
+                cli.fail("server connection close without giving a response.")
                 cli.close()
                 return
-            
+
             for middleware in middlewares:
                 status, response = middleware(cli, kwargs, response)
 

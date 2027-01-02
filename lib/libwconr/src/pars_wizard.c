@@ -116,25 +116,24 @@ static int wizard_validate_magic(const struct _wizard_file_header_raw_s *header)
     return (0);
 }
 
-static int wizard_validate_bounds(const struct _wizard_ctx_s *ctx)
+/* the offsets come from the file: compared without any addition, which could wrap around */
+static int wizard_validate_bounds(const struct _wizard_ctx_s *ctx, uint64_t section_header_offset, uint64_t strndx_offset)
 {
-    size_t sections_end;
+    uint64_t room;
 
-    if (!ctx || !ctx->header)
+    if (strndx_offset > ctx->file_size || section_header_offset > ctx->file_size)
         return (-1);
+    room = ctx->file_size - section_header_offset;
+    return (room < WIZARD_SECTION_HEADER_PREFIX ? -1 : 0);
+}
+
+static int wizard_validate_sections(const struct _wizard_ctx_s *ctx)
+{
+    size_t start = (size_t)((const unsigned char *)ctx->sections - ctx->base);
 
     if (ctx->section_count > WIZARD_MAX_SECTIONS)
         return (-1);
-
-    if ((size_t)(ctx->strndx_base - ctx->base) > ctx->file_size)
-        return (-1);
-
-    sections_end = (size_t)(((unsigned char *)ctx->sections) - ctx->base) +
-                   (ctx->section_count * WIZARD_SECTION_ENTRY_SIZE);
-    if (sections_end > ctx->file_size)
-        return (-1);
-
-    return (0);
+    return (ctx->section_count * WIZARD_SECTION_ENTRY_SIZE > ctx->file_size - start ? -1 : 0);
 }
 
 struct _wizard_ctx_s *wizard_open(const char *path)
@@ -180,23 +179,21 @@ struct _wizard_ctx_s *wizard_open(const char *path)
     section_header_offset = wizard_be64(ctx->header->section_header_offset);
     strndx_offset = wizard_be64(ctx->header->strndx_offset);
 
-    if (section_header_offset + WIZARD_SECTION_HEADER_PREFIX > ctx->file_size) {
+    if (wizard_validate_bounds(ctx, section_header_offset, strndx_offset) != 0) {
         wizard_munmap_file(ctx);
         (void)free(ctx);
         return (NULL);
     }
 
-    ctx->section_header = (struct _wizard_section_header_raw_s *)
-                          (ctx->base + section_header_offset);
+    ctx->section_header = (struct _wizard_section_header_raw_s *)(ctx->base + section_header_offset);
 
     ctx->section_count = wizard_be64(ctx->section_header->section_count);
 
-    ctx->sections = (struct _wizard_section_entry_raw_s *)
-                    (ctx->base + section_header_offset + WIZARD_SECTION_HEADER_PREFIX);
+    ctx->sections = (struct _wizard_section_entry_raw_s *)(ctx->base + section_header_offset + WIZARD_SECTION_HEADER_PREFIX);
 
     ctx->strndx_base = ctx->base + strndx_offset;
 
-    if (wizard_validate_bounds(ctx) != 0) {
+    if (wizard_validate_sections(ctx) != 0) {
         wizard_munmap_file(ctx);
         (void)free(ctx);
         return (NULL);

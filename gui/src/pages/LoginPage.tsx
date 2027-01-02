@@ -25,8 +25,8 @@ const LoginPage: React.FC<LoginPageProps> = ({ onSwitchToRegister }) => {
     try {
       const res = await login(email, password);
       setToken(res.access_token);
-    } catch (err: any) {
-      setError(err.message);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
     } finally {
       setLoading(false);
     }

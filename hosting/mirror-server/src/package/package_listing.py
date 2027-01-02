@@ -1,12 +1,13 @@
-from os.path import join, isfile, isdir, dirname
-from os import mkdir, stat, makedirs
+from hashlib import md5, sha256
+from json import dumps, load
+from os import makedirs, stat
+from os.path import dirname, isdir, isfile, join
 from shutil import copyfile
-from json import load, dump
-from hashlib import sha256, md5
 
-from ..common import hash_file
+from ..common import hash_file, replace_file
 
-class PackageListing(object):
+
+class PackageListing:
     def __init__(self, architecture, version, machine, location = None, /, load: bool = False, base_path = None):
         self.architecture = architecture
         self.version = version
@@ -26,7 +27,8 @@ class PackageListing(object):
             self.load()
 
     def __str__(self):
-        return f"{'~' if not self.loaded else ''}PkgItem<{self.version}>:{self.machine}#{self.architecture}@{self.location} -> ({self.package_data})"
+        target = f"{self.machine}#{self.architecture}@{self.location}"
+        return (f"{'' if self.loaded else '~'}PkgItem<{self.version}>:{target} -> ({self.package_data})")
 
     def __repr__(self):
         return (self.__str__())
@@ -35,7 +37,7 @@ class PackageListing(object):
         if (not self.location):
             return
 
-        with open(join(self.base_path, self.location.lstrip('/')), 'r') as fp:
+        with open(join(self.base_path, self.location.lstrip('/'))) as fp:
             self.package_data = load(fp)
 
         self.loaded = True
@@ -43,7 +45,7 @@ class PackageListing(object):
     def write(self, backup_parent):
         if (not self.loaded or not self.location):
             return
-        
+
         if ("address" in self.package_data):
             pkg_location = join(self.base_path, self.package_data["address"].lstrip('/'))
             if (isfile(pkg_location)):
@@ -66,5 +68,4 @@ class PackageListing(object):
         if (isfile(join(self.base_path, self.location.lstrip('/')))):
             copyfile(join(self.base_path, self.location.lstrip('/')), join(backup_parent, self.location.lstrip('/')))
 
-        with open(join(self.base_path, self.location.lstrip('/')), "w+") as fp:
-            dump(self.package_data, fp, indent=4)
+        replace_file(join(self.base_path, self.location.lstrip('/')), dumps(self.package_data, indent=4).encode())

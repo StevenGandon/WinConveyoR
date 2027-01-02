@@ -1,3 +1,3 @@
+from .message import ConfigError, ConfigMessage, ConfigWarning
 from .reader import YAMLConfigReader
-from .message import ConfigMessage, ConfigWarning, ConfigError
-from .schema import ConfigSchema, ConfigSchemaBank, ConfigKey
+from .schema import ConfigKey, ConfigSchema, ConfigSchemaBank

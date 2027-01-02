@@ -2,7 +2,8 @@ from uuid import uuid4
 
 from .client import Client
 
-class Session(object):
+
+class Session:
     def __init__(self, client = Client(None), *, session_id = None, session_instance = None):
         self._id = uuid4().int if session_id is None else session_id
 

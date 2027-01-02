@@ -1,0 +1,164 @@
+# Builds the installer of each system from the programs of a build, then installs, uses and
+# removes it. Called by build (when the installers may have changed) and by release.
+name: installers
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: Without the v
+        type: string
+        required: true
+      ref:
+        description: Commit that was built
+        type: string
+        required: true
+      run-id:
+        description: Run of the build workflow that has the programs
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  VERSION: ${{ inputs.version }}
+
+jobs:
+  windows:
+    runs-on: windows-2022
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Download the programs
+        uses: actions/download-artifact@v4
+        with:
+          name: dist-windows-amd64
+          path: programs
+          run-id: ${{ inputs.run-id }}
+          github-token: ${{ github.token }}
+
+      - name: Build (Inno Setup)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Test-Path LICENSE)) { throw 'LICENSE file not found at the repository root' }
+
+          $version = $env:VERSION
+          $numeric = ($version -split '-')[0]
+
+          $iscc = (Get-Command iscc.exe -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) {
+            $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+            if (-not (Test-Path $iscc)) {
+              choco install innosetup --yes --no-progress
+            }
+          }
+
+          $src = Join-Path $PWD 'programs'
+          $out = Join-Path $PWD 'installer-out'
+          New-Item -ItemType Directory -Force $out | Out-Null
+
+          & $iscc "/DAppVersion=$version" "/DNumericVersion=$numeric" "/DSourceDir=$src" `
+                  "/DLicenseFile=$(Join-Path $PWD 'LICENSE')" "/DOutputDir=$out" `
+                  installer\windows\winconveyor.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
+          Get-ChildItem $out
+
+      - name: Install, use, uninstall
+        shell: pwsh
+        run: installer\windows\test.ps1 (Get-ChildItem installer-out -Filter '*-setup.exe' | Select-Object -First 1).FullName
+
+      - name: Upload the installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: installer-windows-amd64
+          path: installer-out/*.exe
+          if-no-files-found: error
+
+  macos:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Download the programs
+        uses: actions/download-artifact@v4
+        with:
+          name: dist-macos-arm64
+          path: programs
+          run-id: ${{ inputs.run-id }}
+          github-token: ${{ github.token }}
+
+      - name: Build (pkgbuild and productbuild)
+        run: |
+          chmod +x programs/bin/*
+          bash installer/macos/build_pkg.sh programs "$VERSION" installer-out
+
+      - name: Install, use, uninstall
+        run: bash installer/macos/test.sh installer-out/*.pkg
+
+      - name: Upload the installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: installer-macos-arm64
+          path: installer-out/*.pkg
+          if-no-files-found: error
+
+  linux:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Download the programs
+        uses: actions/download-artifact@v4
+        with:
+          name: dist-linux-amd64
+          path: programs
+          run-id: ${{ inputs.run-id }}
+          github-token: ${{ github.token }}
+
+      - name: Install patchelf
+        run: sudo apt-get update && sudo apt-get install -y patchelf
+
+      - name: Build (self-extracting .run)
+        run: |
+          chmod +x programs/bin/*
+          bash installer/linux/build_run.sh programs "$VERSION" installer-out
+
+      - name: Install, use, reduce, uninstall
+        run: bash installer/linux/test.sh installer-out/*.run
+
+      - name: Upload the installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: installer-linux-amd64
+          path: installer-out/*.run
+          if-no-files-found: error

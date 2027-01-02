@@ -62,8 +62,10 @@ function AuthGate() {
 
 function MainApp() {
   const [activePage, setActivePage] = useState('home');
+  const { settings: { enableKeyboardShortcuts } } = useSettings();
 
   useEffect(() => {
+    if (!enableKeyboardShortcuts) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.altKey && !isNaN(Number(e.key))) {
         e.preventDefault();
@@ -77,7 +79,7 @@ function MainApp() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
+  }, [enableKeyboardShortcuts]);
 
   const renderPage = () => {
     switch (activePage) {

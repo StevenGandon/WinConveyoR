@@ -1,17 +1,25 @@
 #!/usr/bin/python3
 
-from sys import exit, argv
-from string import hexdigits
-
+import sys
 from os.path import isfile
+from string import hexdigits
+from sys import exit
+
 from src import *
+from src.arghandler import *
 from src.cli.commands import *
 from src.cli.middlewares import *
-from src.arghandler import *
 
-import sys
+USAGE = """Usage: wcrmgr <host> [--port=<port>] [--key=<public key>] [--secure]
+
+Manages the packages of a wcrmirror server, once connected type help for the commands.
+
+  --port     port of the server (default: 1674)
+  --key      public key file of an encrypted server
+  --secure   also encrypt the answers of the server"""
 
 def main():
+    style = Style.detect(sys.stdout)
     argsettings = ArgumentParserSettings(2, 2)
 
     argsettings.define_argument(str, "program")
@@ -36,36 +44,40 @@ def main():
         return (1)
 
     if ("-h" in argparser.options or "--help" in argparser.options or "-?" in argparser.options):
-        help_message = f"Usage: $prgm_name [options] $args\nOptions:\n$options"
-        args = ''.join(str(item.name) if i < argsettings.min_argv - 1 else f"({item.name})" for i, item in enumerate(argsettings.arguments[1:]))
-        options = '  ' + '\n  '.join(item.name for item in (list(argsettings.parameters.values()) + list(argsettings.options.values())))
-
-        print(help_message.replace("$prgm_name", str(argparser.arguments[0].value)).replace("$args", args).replace("$options", options))
+        print(USAGE)
         return (0)
 
     if ("--key" in argparser.parameters):
         Message.PUBLIC_KEY = PublicSecurityKey.from_file(argparser.parameters["--key"].value)
     else:
-        print("warning: no client side encryption, use --key to provide a server public key.")
+        print(style.warning("warning: no client side encryption, use --key to provide a server public key."))
 
     if ("--secure" in argparser.options):
         private_key = PrivateSecurityKey.generate()
     else:
-        print("warning: no server message encryption, use --secure to enable it.")
+        print(style.warning("warning: no server message encryption, use --secure to enable it."))
         private_key = None
 
-    try:
-        nc = NetworkCLI(argparser.arguments[1].value, 1674 if "--port" not in argparser.parameters else argparser.parameters["--port"].value)
-    except ConnectionError as e:
-        print(f"failed to connect to server. ({e})")
+    if (not is_terminal(sys.stdin)):
+        print(style.error("wcrmgr needs a terminal."))
         return (1)
+
+    try:
+        nc = NetworkCLI(
+            argparser.arguments[1].value,
+            1674 if "--port" not in argparser.parameters else argparser.parameters["--port"].value,
+        )
+    except ConnectionError as e:
+        print(style.error(f"failed to connect to server. ({e})"))
+        return 1
 
     nc.add_command(CLICommand(
         "connect",
         connect_command,
         [
             CLICommandArg("password", CLICommandArg.ARG_MANDATORY)
-        ]
+        ],
+        "Open a session as administrator"
     ))
 
     nc.add_command(CLICommand(
@@ -73,163 +85,316 @@ def main():
         user_command,
         [
             CLICommandArg("password", CLICommandArg.ARG_MANDATORY)
-        ]
+        ],
+        "Open a read only session (access key)"
     ))
 
-    nc.add_command(CLICommand(
-        "get_hash",
-        gh_command,
-        [
-            CLICommandArg("session_id", CLICommandArg.ARG_MANDATORY, argument_parser=int, argument_checker=lambda x: x.isnumeric())
-        ]
-    ), True)
+    nc.add_command(
+        CLICommand(
+            "get_hash",
+            gh_command,
+            [
+                CLICommandArg(
+                    "session_id",
+                    CLICommandArg.ARG_MANDATORY,
+                    argument_parser=int,
+                    argument_checker=lambda x: x.isnumeric(),
+                )
+            ],
+            "Checksum of the package list",
+        ),
+        True,
+    )
 
-    nc.add_command(CLICommand(
-        "get_listing",
-        gl_command,
-        [
-            CLICommandArg("session_id", CLICommandArg.ARG_MANDATORY, argument_parser=int, argument_checker=lambda x: x.isnumeric())
-        ]
-    ), True)
+    nc.add_command(
+        CLICommand(
+            "get_listing",
+            gl_command,
+            [
+                CLICommandArg(
+                    "session_id",
+                    CLICommandArg.ARG_MANDATORY,
+                    argument_parser=int,
+                    argument_checker=lambda x: x.isnumeric(),
+                )
+            ],
+            "Packages with their latest version",
+        ),
+        True,
+    )
 
-    nc.add_command(CLICommand(
-        "get_pkg_listing",
-        gpkl_command,
-        [
-            CLICommandArg("session_id", CLICommandArg.ARG_MANDATORY, argument_parser=int, argument_checker=lambda x: x.isnumeric()),
-            CLICommandArg("package_name", CLICommandArg.ARG_MANDATORY)
-        ]
-    ), True)
+    nc.add_command(
+        CLICommand(
+            "get_pkg_listing",
+            gpkl_command,
+            [
+                CLICommandArg(
+                    "session_id",
+                    CLICommandArg.ARG_MANDATORY,
+                    argument_parser=int,
+                    argument_checker=lambda x: x.isnumeric(),
+                ),
+                CLICommandArg("package_name", CLICommandArg.ARG_MANDATORY),
+            ],
+            "Builds of a package, each with its hash",
+        ),
+        True,
+    )
 
-    nc.add_command(CLICommand(
-        "get_pkg_metadata",
-        gpkm_command,
-        [
-            CLICommandArg("session_id", CLICommandArg.ARG_MANDATORY, argument_parser=int, argument_checker=lambda x: x.isnumeric()),
-            CLICommandArg("package_name", CLICommandArg.ARG_MANDATORY),
-            CLICommandArg("location_hash", CLICommandArg.ARG_MANDATORY)
-        ]
-    ), True)
+    nc.add_command(
+        CLICommand(
+            "get_pkg_metadata",
+            gpkm_command,
+            [
+                CLICommandArg(
+                    "session_id",
+                    CLICommandArg.ARG_MANDATORY,
+                    argument_parser=int,
+                    argument_checker=lambda x: x.isnumeric(),
+                ),
+                CLICommandArg("package_name", CLICommandArg.ARG_MANDATORY),
+                CLICommandArg("location_hash", CLICommandArg.ARG_MANDATORY),
+            ],
+            "Details of a build",
+        ),
+        True,
+    )
 
-    nc.add_command(CLICommand(
-        "disconnect",
-        disconnect_command,
-        [
-            CLICommandArg("session_id", CLICommandArg.ARG_MANDATORY, argument_parser=int, argument_checker=lambda x: x.isnumeric())
-        ]
-    ), True)
+    nc.add_command(
+        CLICommand(
+            "disconnect",
+            disconnect_command,
+            [
+                CLICommandArg(
+                    "session_id",
+                    CLICommandArg.ARG_MANDATORY,
+                    argument_parser=int,
+                    argument_checker=lambda x: x.isnumeric(),
+                )
+            ],
+            "Close the session",
+        ),
+        True,
+    )
 
     nc.add_command(CLICommand(
         "list_sessions",
         list_sessions_command,
-        []
+        [],
+        "Sessions opened here"
     ))
 
-    nc.add_command(CLICommand(
-        "switch_session",
-        switch_session_command,
-        [
-            CLICommandArg("session_id", CLICommandArg.ARG_OPTIONAL, argument_parser=lambda x: int(x, 16), argument_checker=lambda x: all(c in hexdigits for c in x))
-        ]
-    ))
+    nc.add_command(
+        CLICommand(
+            "switch_session",
+            switch_session_command,
+            [
+                CLICommandArg(
+                    "session_id",
+                    CLICommandArg.ARG_OPTIONAL,
+                    argument_parser=lambda x: int(x, 16),
+                    argument_checker=lambda x: all(c in hexdigits for c in x),
+                )
+            ],
+            "Use another session, or none",
+        )
+    )
 
-    nc.add_command(CLICommand(
-        "list_packages",
-        list_packages_command,
-        [
-            CLICommandArg("session_id", CLICommandArg.ARG_MANDATORY, argument_parser=int, argument_checker=lambda x: x.isnumeric())
-        ]
-    ), True)
+    nc.add_command(
+        CLICommand(
+            "list_packages",
+            list_packages_command,
+            [
+                CLICommandArg(
+                    "session_id",
+                    CLICommandArg.ARG_MANDATORY,
+                    argument_parser=int,
+                    argument_checker=lambda x: x.isnumeric(),
+                )
+            ],
+            "Names of the packages",
+        ),
+        True,
+    )
 
-    nc.add_command(CLICommand(
-        "write",
-        write_command,
-        [
-            CLICommandArg("session_id", CLICommandArg.ARG_MANDATORY, argument_parser=int, argument_checker=lambda x: x.isnumeric())
-        ]
-    ), True)
+    nc.add_command(
+        CLICommand(
+            "write",
+            write_command,
+            [
+                CLICommandArg(
+                    "session_id",
+                    CLICommandArg.ARG_MANDATORY,
+                    argument_parser=int,
+                    argument_checker=lambda x: x.isnumeric(),
+                )
+            ],
+            "Save the changes on the server",
+        ),
+        True,
+    )
 
-    nc.add_command(CLICommand(
-        "new_pkg",
-        new_pkg_command,
-        [
-            CLICommandArg("session_id", CLICommandArg.ARG_MANDATORY, argument_parser=int, argument_checker=lambda x: x.isnumeric()),
-            CLICommandArg("package_name", CLICommandArg.ARG_MANDATORY)
-        ]
-    ), True)
+    nc.add_command(
+        CLICommand(
+            "new_pkg",
+            new_pkg_command,
+            [
+                CLICommandArg(
+                    "session_id",
+                    CLICommandArg.ARG_MANDATORY,
+                    argument_parser=int,
+                    argument_checker=lambda x: x.isnumeric(),
+                ),
+                CLICommandArg("package_name", CLICommandArg.ARG_MANDATORY),
+            ],
+            "Declare a new package",
+        ),
+        True,
+    )
 
-    nc.add_command(CLICommand(
-        "add_pkg",
-        add_pkg_command,
-        [
-            CLICommandArg("session_id", CLICommandArg.ARG_MANDATORY, argument_parser=int, argument_checker=lambda x: x.isnumeric()),
-            CLICommandArg("package_data", CLICommandArg.ARG_MANDATORY, argument_checker=lambda x: isfile(x)),
-            CLICommandArg("package_archive", CLICommandArg.ARG_MANDATORY, argument_checker=lambda x: isfile(x))
-        ]
-    ), True)
+    nc.add_command(
+        CLICommand(
+            "add_pkg",
+            add_pkg_command,
+            [
+                CLICommandArg(
+                    "session_id",
+                    CLICommandArg.ARG_MANDATORY,
+                    argument_parser=int,
+                    argument_checker=lambda x: x.isnumeric(),
+                ),
+                CLICommandArg(
+                    "package_data", CLICommandArg.ARG_MANDATORY, argument_checker=lambda x: isfile(x), type_name="file"
+                ),
+                CLICommandArg(
+                    "package_archive",
+                    CLICommandArg.ARG_MANDATORY,
+                    argument_checker=lambda x: isfile(x),
+                    type_name="file",
+                ),
+            ],
+            "Send a build made by wcrpackager",
+        ),
+        True,
+    )
 
-    nc.add_command(CLICommand(
-        "purge_pkg",
-        purge_pkg_command,
-        [
-            CLICommandArg("session_id", CLICommandArg.ARG_MANDATORY, argument_parser=int, argument_checker=lambda x: x.isnumeric()),
-            CLICommandArg("package_name", CLICommandArg.ARG_MANDATORY)
-        ]
-    ), True)
+    nc.add_command(
+        CLICommand(
+            "purge_pkg",
+            purge_pkg_command,
+            [
+                CLICommandArg(
+                    "session_id",
+                    CLICommandArg.ARG_MANDATORY,
+                    argument_parser=int,
+                    argument_checker=lambda x: x.isnumeric(),
+                ),
+                CLICommandArg("package_name", CLICommandArg.ARG_MANDATORY),
+            ],
+            "Remove a package and all its builds",
+        ),
+        True,
+    )
 
-    nc.add_command(CLICommand(
-        "remove_pkg",
-        remove_pkg_command,
-        [
-            CLICommandArg("session_id", CLICommandArg.ARG_MANDATORY, argument_parser=int, argument_checker=lambda x: x.isnumeric()),
-            CLICommandArg("package_name", CLICommandArg.ARG_MANDATORY),
-            CLICommandArg("package_hash", CLICommandArg.ARG_MANDATORY)
-        ]
-    ), True)
+    nc.add_command(
+        CLICommand(
+            "remove_pkg",
+            remove_pkg_command,
+            [
+                CLICommandArg(
+                    "session_id",
+                    CLICommandArg.ARG_MANDATORY,
+                    argument_parser=int,
+                    argument_checker=lambda x: x.isnumeric(),
+                ),
+                CLICommandArg("package_name", CLICommandArg.ARG_MANDATORY),
+                CLICommandArg("package_hash", CLICommandArg.ARG_MANDATORY),
+            ],
+            "Remove one build",
+        ),
+        True,
+    )
 
     nc.add_command(CLICommand(
         "quit",
         quit_command,
-        []
+        [],
+        "Leave"
     ))
 
-    nc.add_command(CLICommand(
-        "undo",
-        undo_command,
-        [
-            CLICommandArg("session_id", CLICommandArg.ARG_MANDATORY, argument_parser=int, argument_checker=lambda x: x.isnumeric())
-        ]
-    ), True)
+    nc.add_command(
+        CLICommand(
+            "undo",
+            undo_command,
+            [
+                CLICommandArg(
+                    "session_id",
+                    CLICommandArg.ARG_MANDATORY,
+                    argument_parser=int,
+                    argument_checker=lambda x: x.isnumeric(),
+                )
+            ],
+            "Cancel the last change",
+        ),
+        True,
+    )
 
-    nc.add_command(CLICommand(
-        "redo",
-        redo_command,
-        [
-            CLICommandArg("session_id", CLICommandArg.ARG_MANDATORY, argument_parser=int, argument_checker=lambda x: x.isnumeric())
-        ]
-    ), True)
+    nc.add_command(
+        CLICommand(
+            "redo",
+            redo_command,
+            [
+                CLICommandArg(
+                    "session_id",
+                    CLICommandArg.ARG_MANDATORY,
+                    argument_parser=int,
+                    argument_checker=lambda x: x.isnumeric(),
+                )
+            ],
+            "Apply it again",
+        ),
+        True,
+    )
 
-    nc.add_command(CLICommand(
-        "list_backups",
-        list_backups_command,
-        [
-            CLICommandArg("session_id", CLICommandArg.ARG_MANDATORY, argument_parser=int, argument_checker=lambda x: x.isnumeric())
-        ]
-    ), True)
+    nc.add_command(
+        CLICommand(
+            "list_backups",
+            list_backups_command,
+            [
+                CLICommandArg(
+                    "session_id",
+                    CLICommandArg.ARG_MANDATORY,
+                    argument_parser=int,
+                    argument_checker=lambda x: x.isnumeric(),
+                )
+            ],
+            "States saved by write",
+        ),
+        True,
+    )
 
-    nc.add_command(CLICommand(
-        "restore_backup",
-        restore_backup_command,
-        [
-            CLICommandArg("session_id", CLICommandArg.ARG_MANDATORY, argument_parser=int, argument_checker=lambda x: x.isnumeric()),
-            CLICommandArg("backup_name", CLICommandArg.ARG_MANDATORY)
-        ]
-    ), True)
+    nc.add_command(
+        CLICommand(
+            "restore_backup",
+            restore_backup_command,
+            [
+                CLICommandArg(
+                    "session_id",
+                    CLICommandArg.ARG_MANDATORY,
+                    argument_parser=int,
+                    argument_checker=lambda x: x.isnumeric(),
+                ),
+                CLICommandArg("backup_name", CLICommandArg.ARG_MANDATORY),
+            ],
+            "Go back to one of them",
+        ),
+        True,
+    )
 
     try:
         nc.run(private_key)
     except Exception as e:
-        print(e)
+        print(style.error(f"{e}"))
         return (1)
     nc.close()
     return (0)

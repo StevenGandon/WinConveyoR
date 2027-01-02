@@ -1,8 +1,11 @@
-from threading import Thread
+from threading import Thread, current_thread
 from time import time
 
-class JobResult(object):
-    def __init__(self, status_crash = False, return_value = None, job_id: int = 0, name: str = "uknown", delta_time = 0, cout = []):
+
+class JobResult:
+    def __init__(
+        self, status_crash=False, return_value=None, job_id: int = 0, name: str = "uknown", delta_time=0, cout=[]
+    ):
         self.status_crash = status_crash
         self.return_value = return_value
         self.delta_time = delta_time
@@ -10,7 +13,7 @@ class JobResult(object):
         self.name = name
         self.cout = cout
 
-class Job(object):
+class Job:
     _job_id = 0
 
     def __init__(self, callback, *, name = None, on_end = None):
@@ -48,22 +51,20 @@ class Job(object):
         if (self.on_end):
             self.on_end(self.cout)
 
-        self._thread = None
-
     def run(self):
-        if (self._thread is None or self._thread.is_alive()):
+        if (self._thread is None or self._thread.ident is not None):
             return
         self.running = True
         self.started_at = time()
         self._thread.start()
 
     def close(self):
-        if (self._thread is None):
+        thread, self._thread = self._thread, None
+
+        if (thread is None):
             return
-        if (self.running or self._thread.is_alive()):
-            self._thread.join()
-        self._thread = None
-        self.ended_at = time()
+        if (thread.is_alive() and thread is not current_thread()):
+            thread.join()
         self.running = False
 
     @staticmethod

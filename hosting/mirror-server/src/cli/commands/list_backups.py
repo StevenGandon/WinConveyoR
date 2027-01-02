@@ -1,7 +1,8 @@
-from ..network_command_wrapper import network_command, default_json_payload_filler
+from ...network.message_json import JSONMessage
 from ..middlewares.check_response import check_response
 from ..middlewares.check_status import check_status
-from ...network.message_json import JSONMessage
+from ..network_command_wrapper import default_json_payload_filler, network_command
+
 
 @network_command(
     JSONMessage({
@@ -11,4 +12,6 @@ from ...network.message_json import JSONMessage
     [check_response, check_status]
 )
 def list_backups_command(cli, /, session_id, response):
-    print(response.content["data"]["msg"])
+    backups = response.content["data"]["msg"]
+
+    print("\n".join(map(str, backups)) if backups else "no backup.")

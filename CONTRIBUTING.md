@@ -35,7 +35,7 @@ Before you start contributing, make sure you have:
 - Git installed on your system
 - A GitHub account
 - Familiarity with the project by reading the README.md
-- Development environment set up (see README.md for installation instructions)
+- A look at the [developer guide](doc/dev/README.md): architecture, build, tests
 
 ### Setting Up Your Development Environment
 
@@ -49,15 +49,26 @@ Before you start contributing, make sure you have:
    ```bash
    git remote add upstream https://github.com/StevenGandon/WinConveyoR.git
    ```
-4. **Install dependencies** (if applicable):
+4. **Install dependencies** (example for Ubuntu):
    ```bash
-   # For Python/API development
-   pip install -r requirements.txt
+   sudo apt install cmake gcc g++ make libssl-dev zlib1g-dev python3 python3-venv
+   python3 -m venv .venv && . .venv/bin/activate
+   pip install pyinstaller ./lib/wrappers/python -r cli/requirements.txt
+
+   # Only for the API
+   pip install -r api/requirements-dev.txt
+
+   # Only for the mirror tools
+   pip install -r hosting/mirror-server/requirements.txt
    ```
 5. **Verify your setup** by building the project:
    ```bash
-   ./compile_linux.sh  # On Linux
+   bash scripts/lib/build_linux.sh
+   bash scripts/cli/build_linux.sh
+   ./dist/linux-amd64/bin/wcr --version
    ```
+   On Windows and macOS, use the `build_windows.bat` and `build_macos.sh` scripts of the same
+   folders. See [Build](doc/dev/build.md).
 
 ## Development Workflow
 
@@ -313,7 +324,6 @@ Describe the tests you ran and how to reproduce them:
 - [ ] My changes generate no new warnings
 - [ ] I have added tests that prove my fix/feature works
 - [ ] New and existing unit tests pass locally
-- [ ] I have updated CHANGELOG.md (if applicable)
 ```
 
 ### Pull Request Review Process
@@ -346,31 +356,31 @@ Describe the tests you ran and how to reproduce them:
 
 ### Language-Specific Standards
 
-**Python** (for API):
+**Python**:
 - Follow PEP 8 style guide
 - Use type hints where appropriate
 - Maximum line length: 100 characters
 - Use docstrings for functions and classes
 
-**C/C++** (for library):
-- Follow project-specific style guide
+**C** (for the library):
+- Follow `lib/.clang-format` and `lib/.clang-tidy`, which the pull requests check
 - Use consistent indentation (spaces, not tabs)
 - Document public APIs thoroughly
 
 **Shell Scripts**:
-- Use shellcheck to validate scripts
+- Use shellcheck to validate scripts, and run them with `bash`
 - Add error handling
 - Use meaningful variable names
 
 ### Code Formatting
 
-```bash
-# Python
-black api/ app/
-flake8 api/ app/
+The pull requests are checked with these commands:
 
-# C/C++ (if using clang-format)
-clang-format -i lib/**/*.cpp
+```bash
+clang-format --dry-run -Werror lib/libwconr/src/*.c
+ruff check .
+python3 tests/run.py lint lint-c    # the same, with the types and the analysis of the C library
+git ls-files '*.sh' | xargs shellcheck --severity=error
 ```
 
 ## Testing
@@ -385,28 +395,12 @@ clang-format -i lib/**/*.cpp
 ### Running Tests
 
 ```bash
-# Run all tests
-pytest
-
-# Run with coverage
-pytest --cov=api --cov=app --cov-report=html
-
-# Run specific test file
-pytest tests/test_api.py
-
-# Run tests matching a pattern
-pytest -k "test_authentication"
+bash scripts/lib/build_linux-test.sh    # C library
+python -m pytest                        # the client against a real server
 ```
 
-### Test Organization
-
-```
-tests/
-├── unit/           # Unit tests
-├── integration/    # Integration tests
-├── fixtures/       # Test fixtures and data
-└── conftest.py     # Pytest configuration
-```
+[Tests](doc/dev/testing.md) lists all the test suites, what each one needs, and where to add a
+test.
 
 ## Documentation
 
@@ -416,9 +410,10 @@ When making changes, update relevant documentation:
 
 - **Code comments**: For complex logic
 - **Docstrings**: For functions, classes, and modules
-- **README.md**: For user-facing features
+- **`doc/user/`**: The user guide. Update it when a command, an option, a message or a path changes
+- **`doc/dev/`**: The developer guide. Update it when the structure, the build, a format or a protocol changes
+- **README.md**: For the overview of the project
 - **API documentation**: For API changes
-- **CHANGELOG.md**: For notable changes
 
 ### Documentation Style
 
@@ -431,42 +426,19 @@ When making changes, update relevant documentation:
 
 ### Getting Help
 
-- **Discord**: Join our Discord server for real-time chat, questions, and discussions with the team and community
 - **GitHub Issues**: Check existing issues before creating new ones for bugs or feature requests
 - **GitHub Discussions**: For longer-form discussions and ideas
-
-### Join Our Discord
-
-Our Discord server is the primary place for community interaction:
-
-- Ask questions and get help from maintainers and contributors
-- Discuss ideas and features before implementing them
-- Report bugs and get quick feedback
-- Connect with other contributors
-- Stay updated on project news and announcements
-
-**Discord Invite**: [Join WinConveyoR Discord](#)
-
-### Discord Channels
-
-- `#general` - General discussions about the project
-- `#help` - Get help with setup, development, or usage
-- `#contributions` - Discuss PRs, issues, and contributions
-- `#announcements` - Project updates and releases
-- `#off-topic` - Casual conversations
 
 ### Recognition
 
 All contributors will be:
-- Listed in the AUTHORS section of README.md
+- Listed in the Authors section of README.md
 - Credited in release notes for their contributions
-- Recognized in our Discord community with a contributor role
 - Appreciated by the entire community!
 
 ### Staying Updated
 
 - Watch the repository for updates
-- Join our Discord server for real-time announcements
 - Participate in code reviews and discussions
 
 ---

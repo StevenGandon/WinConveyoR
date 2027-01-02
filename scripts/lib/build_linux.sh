@@ -12,4 +12,4 @@ cmake ../../lib/libwconr \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
     -DSANITIZE=OFF
-cmake --build . -- -j$(nproc)
+cmake --build . -- -j"$(nproc)"

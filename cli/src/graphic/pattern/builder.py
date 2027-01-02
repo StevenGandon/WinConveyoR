@@ -1,4 +1,4 @@
-class PatternBuilder(object):
+class PatternBuilder:
     def __init__(self, base_pattern: str):
         self._pattern: str = base_pattern
 
@@ -10,7 +10,9 @@ class PatternBuilder(object):
             if (f"$*{k}" in temp):
                 temp = temp.replace(f"$*{k}", ' ' * (v[1] - len(PatternBuilder(v[0]).build(**kwargs))))
             if (f"$?{k}" in temp):
-                temp = temp.replace(f"$?{k}", PatternBuilder(v[1]).build(**kwargs) if v[0] in kwargs and kwargs[v[0]] else '')
+                temp = temp.replace(
+                    f"$?{k}", PatternBuilder(v[1]).build(**kwargs) if v[0] in kwargs and kwargs[v[0]] else ''
+                )
             if (f"$;{k}" in temp):
                 temp = temp.replace(f"$;{k}", v[1] * (len(PatternBuilder(v[0]).build(**kwargs))))
         return (temp)

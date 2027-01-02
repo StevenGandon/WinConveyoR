@@ -79,10 +79,14 @@ files_for() {
   for b in "$@"; do echo "bin/$b"; done
 }
 
+# one word for each program
+# shellcheck disable=SC2046
+{
 pack cli      $(files_for $CLI_BINS) lib
 pack server   $(files_for $SERVER_BINS)
 pack devtools $(files_for $DEVTOOLS_BINS) include
-pack daemon $(files_for $DAEMON_BINS) lib
+pack daemon   $(files_for $DAEMON_BINS) lib
+}
 
 cp "$REPO/LICENSE" "$WORK/payload/LICENSE"
 

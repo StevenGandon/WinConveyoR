@@ -1,5 +1,6 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { toast } from 'sonner';
+import { parseResult } from '../lib/cli';
 
 interface InstallResult {
   code: number;
@@ -16,27 +17,67 @@ export interface PackageOption {
 export interface InstallOptions {
   prefix?: string;
   values?: Record<string, string>;
+  source?: string;      // use this source only (package of the hub)
   procedure?: string;   // user procedure replacing the package one (F30)
+}
+
+export interface PackageVariant {
+  version: string;
+  arch: string;
+  machine: string;
+}
+
+export interface HashCheck {
+  match: number;      // 1 same, 0 different, -1 not in cache
+  expected: string;
+  actual: string;
+}
+
+export interface Source {
+  url: string;
+  proto: string;
+  protected: boolean;
+  encrypted: boolean;
+  user?: string | null;
+  pubkey?: string | null;     // files
+  ca?: string | null;
+  cert?: string | null;
+  cert_key?: string | null;
 }
 
 interface CliContextType {
   log: string;
   busy: boolean;
-  runUpdate: () => Promise<void>;
-  runInstall: (packageName: string, opts?: InstallOptions) => Promise<InstallResult>;
-  runOptions: (packageName: string, procedure?: string) => Promise<PackageOption[] | null>;
-  runUninstall: (packageName: string) => Promise<number>;
-  runSearch: (query?: string) => Promise<{ name: string; version: string }[]>;
-  runInfo: (packageSpec: string) => Promise<string>;
-  runCheck: (packageSpec: string) => Promise<{ match: number; expected: string; actual: string } | null>;
+  runUpdate: () => Promise<number>;
+  runInstall: (packageSpec: string, opts?: InstallOptions) => Promise<InstallResult>;
+  runOptions: (packageSpec: string, procedure?: string, source?: string) => Promise<PackageOption[] | null>;
+  runUninstall: (packageSpec: string) => Promise<number>;
+  runInfo: (packageName: string) => Promise<PackageVariant[]>;
+  runCheck: (packageSpec: string) => Promise<HashCheck | null>;
   runUpgrade: (packageName?: string) => Promise<number>;
+  listSources: () => Promise<Source[]>;
+  addSource: (url: string, protection: SourceProtection) => Promise<number>;
+  setSource: (url: string, protection: SourceProtection) => Promise<number>;
+  removeSource: (url: string) => Promise<number>;
 }
 
+type Command = (api: NonNullable<Window['electronAPI']>) => Promise<CliResult>;
+
+const NOT_RUN: CliResult = { code: -1, stdout: '', output: '' };
+const NOT_IN_CACHE = -1;
+
 const CliContext = createContext<CliContextType | undefined>(undefined);
+
+// the most useful line of a failure, for the notification
+function lastError(result: CliResult): string | undefined {
+  const lines = result.output.split('\n').map(line => line.trim()).filter(Boolean);
+  return lines.filter(line => line.startsWith('[ERROR]')).pop()?.replace('[ERROR] ', '') ?? lines.pop();
+}
 
 export const CliProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [log, setLog] = useState('');
   const [busy, setBusy] = useState(false);
+  const running = useRef(false);
 
   useEffect(() => {
     const cleanup = window.electronAPI?.onCliOutput((text) => {
@@ -45,122 +86,89 @@ export const CliProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return () => cleanup?.();
   }, []);
 
-  const runUpdate = useCallback(async () => {
-    if (!window.electronAPI || busy) return;
+  // one command at a time
+  const run = useCallback(async (command: Command): Promise<CliResult> => {
+    if (!window.electronAPI || running.current) return NOT_RUN;
+    running.current = true;
     setBusy(true);
     setLog('');
-    const result = await window.electronAPI.runUpdate();
-    if (result.code !== 0) setLog(prev => prev + `\nExited with code ${result.code}`);
-    if (result.code === 0) toast.success('Sources synced');
-    else toast.error('Failed to sync sources');
-    setBusy(false);
-  }, [busy]);
+    try {
+      const result = await command(window.electronAPI);
+      if (result.code !== 0) setLog(prev => prev + `\nExited with code ${result.code}`);
+      return result;
+    } finally {
+      running.current = false;
+      setBusy(false);
+    }
+  }, []);
 
-  const runInstall = useCallback(async (packageName: string, opts?: InstallOptions): Promise<InstallResult> => {
-    if (!window.electronAPI || busy) return { code: -1 };
-    setBusy(true);
-    setLog('');
-    const result = await window.electronAPI.runInstall(packageName, opts);
-    if (result.code !== 0) setLog(prev => prev + `\nExited with code ${result.code}`);
-    if (result.code === 0) toast.success(`${packageName} installed`);
-    else toast.error(`Failed to install ${packageName}`);
-    setBusy(false);
-    const versionMatch = result.output.match(/version=(\S+)/);
-    return { code: result.code, version: versionMatch?.[1] };
-  }, [busy]);
+  // the same, with a notification of the outcome
+  const runNotified = useCallback(async (command: Command, success: string, failure: string): Promise<CliResult> => {
+    const result = await run(command);
+    if (result === NOT_RUN) return result;
+    if (result.code === 0) toast.success(success);
+    else toast.error(failure, { description: lastError(result) });
+    return result;
+  }, [run]);
+
+  const runUpdate = useCallback(async () =>
+    (await runNotified(api => api.runUpdate(), 'Sources synced', 'Failed to sync sources')).code, [runNotified]);
+
+  const runInstall = useCallback(async (packageSpec: string, opts?: InstallOptions): Promise<InstallResult> => {
+    const result = await runNotified(
+      api => api.runInstall(packageSpec, opts), `${packageSpec} installed`, `Failed to install ${packageSpec}`);
+    return { code: result.code, version: result.stdout.match(/installing \S+ (\S+) from/)?.[1] };
+  }, [runNotified]);
 
   // fields the package asks before installing (null = package not found)
-  const runOptions = useCallback(async (packageName: string, procedure?: string): Promise<PackageOption[] | null> => {
-    if (!window.electronAPI || busy) return null;
-    setBusy(true);
-    setLog('');
-    const result = await window.electronAPI.runOptions(packageName, procedure);
-    setBusy(false);
-    if (result.code !== 0) {
-      toast.error(`Cannot read install options of ${packageName}`);
-      return null;
+  const runOptions = useCallback(async (packageSpec: string, procedure?: string, source?: string): Promise<PackageOption[] | null> => {
+    const result = await run(api => api.runOptions(packageSpec, procedure, source));
+    const options = result.code === 0 ? parseResult<PackageOption[]>(result) : null;
+    if (options === null && result !== NOT_RUN) {
+      toast.error(`Cannot read install options of ${packageSpec}`, { description: lastError(result) });
     }
-    // stdout and stderr are mixed: lib messages also contain "[", so take the JSON line itself
-    // (a CLI notice without newline may also be glued in front of it)
-    const json = result.output.split('\n')
-      .map(l => l.trim().match(/(\[\{.*\}\]|\[\])$/)?.[1])
-      .find(Boolean);
-    try {
-      return json ? JSON.parse(json) : [];
-    } catch {
-      toast.error(`Invalid install options for ${packageName}`);
-      return null;
-    }
-  }, [busy]);
+    return options;
+  }, [run]);
 
-  const runUninstall = useCallback(async (packageName: string) => {
-    if (!window.electronAPI || busy) return -1;
-    setBusy(true);
-    setLog('');
-    const result = await window.electronAPI.runUninstall(packageName);
-    if (result.code !== 0) setLog(prev => prev + `\nExited with code ${result.code}`);
-    if (result.code === 0) toast.success(`${packageName} uninstalled`);
-    else toast.error(`Failed to uninstall ${packageName}`);
-    setBusy(false);
-    return result.code;
-  }, [busy]);
+  const runUninstall = useCallback(async (packageSpec: string) =>
+    (await runNotified(api => api.runUninstall(packageSpec),
+      `${packageSpec} uninstalled`, `Failed to uninstall ${packageSpec}`)).code, [runNotified]);
 
-  const runSearch = useCallback(async (query?: string): Promise<{ name: string; version: string }[]> => {
-    if (!window.electronAPI || busy) return [];
-    setBusy(true);
-    setLog('');
-    const result = await window.electronAPI.runSearch(query);
-    setBusy(false);
-    if (result.code !== 0) return [];
-    try {
-      const match = result.output.match(/\[.*\]/s);
-      if (match) return JSON.parse(match[0]);
-    } catch { /* ignore */ }
-    return [];
-  }, [busy]);
+  const runInfo = useCallback(async (packageName: string) =>
+    parseResult<PackageVariant[]>(await run(api => api.runInfo(packageName))) ?? [], [run]);
 
-  const runInfo = useCallback(async (packageSpec: string): Promise<string> => {
-    if (!window.electronAPI || busy) return '';
-    setBusy(true);
-    setLog('');
-    const result = await window.electronAPI.runInfo(packageSpec);
-    setBusy(false);
-    return result.output;
-  }, [busy]);
+  // the status is 1 when the archive differs: the result is still there
+  const runCheck = useCallback(async (packageSpec: string): Promise<HashCheck | null> => {
+    const result = await run(api => api.runCheck(packageSpec));
+    const check = parseResult<HashCheck>(result);
+    if (check?.match === NOT_IN_CACHE) toast.info(`The archive of ${packageSpec} is no longer in the cache`);
+    else if (!check && result !== NOT_RUN) toast.error(`Cannot check ${packageSpec}`, { description: lastError(result) });
+    return check?.match === NOT_IN_CACHE ? null : check;
+  }, [run]);
 
-  const runCheck = useCallback(async (packageSpec: string): Promise<{ match: number; expected: string; actual: string } | null> => {
-    if (!window.electronAPI || busy) return null;
-    setBusy(true);
-    setLog('');
-    const result = await window.electronAPI.runCheck(packageSpec);
-    setBusy(false);
-    const expectedMatch = result.output.match(/Expected:\s*(\S+)/);
-    const actualMatch = result.output.match(/Actual:\s*(\S+)/);
-    const statusMatch = result.output.match(/Status:\s*(\S+)/);
-    if (expectedMatch) {
-      return {
-        match: statusMatch?.[1] === 'OK' ? 1 : 0,
-        expected: expectedMatch[1],
-        actual: actualMatch?.[1] ?? '',
-      };
-    }
-    return null;
-  }, [busy]);
+  const runUpgrade = useCallback(async (packageName?: string) =>
+    (await runNotified(
+      api => api.runUpgrade(packageName),
+      packageName ? `${packageName} updated` : 'Packages updated',
+      packageName ? `Failed to update ${packageName}` : 'Update failed')).code, [runNotified]);
 
-  const runUpgrade = useCallback(async (packageName?: string): Promise<number> => {
-    if (!window.electronAPI || busy) return -1;
-    setBusy(true);
-    setLog('');
-    const result = await window.electronAPI.runUpgrade(packageName);
-    if (result.code !== 0) setLog(prev => prev + `\nExited with code ${result.code}`);
-    if (result.code === 0) toast.success(packageName ? `${packageName} updated` : 'Packages updated');
-    else toast.error(packageName ? `Failed to update ${packageName}` : 'Update failed');
-    setBusy(false);
-    return result.code;
-  }, [busy]);
+  const listSources = useCallback(async () =>
+    parseResult<Source[]>(await run(api => api.listSources())) ?? [], [run]);
+
+  const addSource = useCallback(async (url: string, protection: SourceProtection) =>
+    (await runNotified(api => api.addSource(url, protection), `${url} added`, `Failed to add ${url}`)).code, [runNotified]);
+
+  const setSource = useCallback(async (url: string, protection: SourceProtection) =>
+    (await runNotified(api => api.setSource(url, protection), `${url} changed`, `Failed to change ${url}`)).code, [runNotified]);
+
+  const removeSource = useCallback(async (url: string) =>
+    (await runNotified(api => api.removeSource(url), `${url} removed`, `Failed to remove ${url}`)).code, [runNotified]);
 
   return (
-    <CliContext.Provider value={{ log, busy, runUpdate, runInstall, runOptions, runUninstall, runSearch, runInfo, runCheck, runUpgrade }}>
+    <CliContext.Provider value={{
+      log, busy, runUpdate, runInstall, runOptions, runUninstall, runInfo, runCheck, runUpgrade,
+      listSources, addSource, setSource, removeSource,
+    }}>
       {children}
     </CliContext.Provider>
   );

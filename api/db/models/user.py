@@ -1,6 +1,7 @@
-import datetime as _dt
 from sqlalchemy import Column, DateTime, Integer, String, func
+
 from api.db.base import Base
+
 
 class User(Base):
     __tablename__ = "users"

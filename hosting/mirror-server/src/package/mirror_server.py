@@ -1,17 +1,29 @@
-from os.path import join, abspath, isfile, isdir, isabs, basename
 from datetime import datetime
-from os import mkdir, remove, listdir, makedirs
-from shutil import copyfile, copy2, rmtree
-from hashlib import sha256, md5
+from hashlib import md5, sha256
+from os import listdir, makedirs, mkdir, remove
+from os.path import abspath, basename, isabs, isdir, isfile, join
 from pathlib import Path
+from shutil import copy2, copyfile, rmtree
 
-from ..common import hash_file
-from ..undo import UndoStack, UndoStepSetItem, UndoStepDelItem
-
+from ..common import check_token, hash_file, replace_file
+from ..undo import UndoStack, UndoStepDelItem, UndoStepSetItem
 from .package import Package
 
-class MirrorServer(object):
-    def __init__(self, location: str = None, backup_path: str = None, /, load: bool = False, recursive_load: bool = False, register_path = "register", packages_path = "pkgs", metadata_path = "pkgs"):
+BACKUP_NAME = "%Y%m%d-%H%M%S-%f"
+DELETED_FILES = "deleted"
+
+class MirrorServer:
+    def __init__(
+        self,
+        location: str = None,
+        backup_path: str = None,
+        /,
+        load: bool = False,
+        recursive_load: bool = False,
+        register_path="register",
+        packages_path="pkgs",
+        metadata_path="pkgs",
+    ):
         if (location):
             location = abspath(location)
 
@@ -24,7 +36,7 @@ class MirrorServer(object):
         self.package_path = packages_path.replace('\\', '/')
         self.metadata_path = metadata_path.replace('\\', '/')
 
-        self.location = location.replace('\\', '/') if location else location
+        self.location: str = location.replace('\\', '/') if location else location
         self.loaded = False
         self.recursive_load = recursive_load
 
@@ -39,7 +51,8 @@ class MirrorServer(object):
             self.load()
 
     def __str__(self):
-        return (f"{'~' if not self.loaded else ''}Mirror<{self.checksum}>@{self.location} -> [{', '.join(map(lambda x: f'{x}: {self.packages[x]}', self.packages))}]")
+        packages = ", ".join(f"{x}: {self.packages[x]}" for x in self.packages)
+        return (f"{'' if self.loaded else '~'}Mirror<{self.checksum}>@{self.location} -> [{packages}]")
 
     def __repr__(self):
         return self.__str__()
@@ -54,7 +67,7 @@ class MirrorServer(object):
         if (not isdir(self.backup_path)):
             makedirs(self.backup_path, exist_ok=True)
 
-        backup_name = datetime.now().strftime("%Y%m%d-%H%M%S")
+        backup_name = datetime.now().strftime(BACKUP_NAME)
         backups_location = join(self.backup_path, backup_name)
 
         if (not isdir(backups_location)):
@@ -69,18 +82,16 @@ class MirrorServer(object):
             if (item.loaded):
                 item.write(backups_location)
 
-        with open(join(self.location, "pkgs.list"), 'wb+') as fp:
-            last = len(self.packages)
-
-            for i, item in enumerate(self.packages.values()):
-                computed_string = f"{item.name},{item.latest if item.latest else 'null'},{item.location},{item.hash}{_linebreak if last - 1 != i else ''}".encode()
-                fp.write(computed_string)
-                hsh.update(computed_string)
+        content = _linebreak.join(
+            f"{item.name},{item.latest if item.latest else 'null'},{item.location},{item.hash}"
+            for item in self.packages.values()
+        ).encode()
+        replace_file(join(self.location, "pkgs.list"), content)
+        hsh.update(content)
 
         self.checksum = hsh.hexdigest()
 
-        with open(join(self.location, "checksum.hsh"), 'wb+') as fp:
-            fp.write(str(self.checksum).encode())
+        replace_file(join(self.location, "checksum.hsh"), str(self.checksum).encode())
 
         return backup_name
 
@@ -91,12 +102,23 @@ class MirrorServer(object):
         if (isfile(join(self.location, "pkgs.list"))):
             self.checksum: str = hash_file(join(self.location, "pkgs.list"))
 
-            with open(join(self.location, "pkgs.list"), 'r') as fp:
+            with open(join(self.location, "pkgs.list")) as fp:
                 line = fp.readline()
                 while line:
                     line = line.replace('\r\n', '\n').strip()
-                    name, version, location, sha256 = tuple(filter(lambda x: len(x), map(lambda x: x.strip(), line.split(','))))
-                    self.packages[name] = Package(name, location, version if version != "null" else None, sha256, load=self.recursive_load, recursive_load=self.recursive_load, base_path=self.location, undo_stack=self.undo_stack)
+                    name, version, location, sha256 = tuple(
+                        filter(lambda x: len(x), (x.strip() for x in line.split(',')))
+                    )
+                    self.packages[name] = Package(
+                        name,
+                        location,
+                        version if version != "null" else None,
+                        sha256,
+                        load=self.recursive_load,
+                        recursive_load=self.recursive_load,
+                        base_path=self.location,
+                        undo_stack=self.undo_stack,
+                    )
 
                     line = fp.readline()
         else:
@@ -108,9 +130,15 @@ class MirrorServer(object):
             self.load()
 
         if (name not in self.packages):
+            check_token("package", name)
             self.undo_stack.start_regisering_undo(f"add_package_register:{name}")
 
-            self.packages[name] = Package(name, join(f"/{self.register_path}", name + ".list"), base_path=self.location, undo_stack=self.undo_stack)
+            self.packages[name] = Package(
+                name,
+                join(f"/{self.register_path}", name + ".list"),
+                base_path=self.location,
+                undo_stack=self.undo_stack,
+            )
             self.packages[name].loaded = True
 
             self.undo_stack.register_action(UndoStepSetItem(self.packages, name))
@@ -147,10 +175,17 @@ class MirrorServer(object):
         if (hard_delete and isfile(pkg_location)):
             if (not isdir(self.backup_path)):
                 mkdir(self.backup_path)
-            if (not isdir(join(self.backup_path, "deleted"))):
-                mkdir(join(self.backup_path, "deleted"))
+            if (not isdir(join(self.backup_path, DELETED_FILES))):
+                mkdir(join(self.backup_path, DELETED_FILES))
             filename, *extension = basename(pkg_location).split('.')
-            copyfile(pkg_location, join(self.backup_path, "deleted", filename + '-' + hash_file(pkg_location, md5) + '.' + '.'.join(extension)))
+            copyfile(
+                pkg_location,
+                join(
+                    self.backup_path,
+                    DELETED_FILES,
+                    filename + '-' + hash_file(pkg_location, md5) + '.' + '.'.join(extension),
+                ),
+            )
             remove(pkg_location)
 
         self.undo_stack.register_action(UndoStepDelItem(self.packages[name], self.packages, name))
@@ -173,7 +208,7 @@ class MirrorServer(object):
             [
                 p
                 for p in listdir(self.backup_path)
-                if isdir(join(self.backup_path, p))
+                if p != DELETED_FILES and isdir(join(self.backup_path, p))
             ]
         )
 
@@ -198,6 +233,10 @@ class MirrorServer(object):
             except ValueError:
                 pass
 
+            # package archives never change once published: keep the safety copy small
+            if (src.suffix in (".gz", ".tgz")):
+                continue
+
             rel = src.relative_to(location)
             dst = snapshot_dir / rel
             dst.parent.mkdir(parents=True, exist_ok=True)
@@ -211,7 +250,7 @@ class MirrorServer(object):
         if backup_name not in backups:
             raise FileNotFoundError(join(self.backup_path, backup_name))
 
-        safety_name = datetime.now().strftime("%Y%m%d-%H%M%S-%f") + "-prerestore"
+        safety_name = datetime.now().strftime(BACKUP_NAME) + "-prerestore"
         self._snapshot_live(safety_name)
 
         backups = self.list_backups()
@@ -245,12 +284,6 @@ class MirrorServer(object):
         self.load()
 
         return safety_name
-        latest = self.latest_backup()
-
-        if latest is None:
-            raise RuntimeError("No backups found.")
-
-        return self.restore(latest)
 
     def verify(self) -> bool:
         if (not self.location or not isfile(join(self.location, "pkgs.list"))):

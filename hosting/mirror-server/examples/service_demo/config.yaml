@@ -1,0 +1,48 @@
+# Demo package for F34 (service). Windows: install it from an administrator terminal.
+# Build: cd hosting/mirror-server/examples/service_demo
+#        x86_64-w64-mingw32-gcc -Os -s -static -o files/wcr-service-demo.exe service.c
+#        cd ../.. && python3 wcrpackager.py examples/service_demo/files examples/service_demo/config.yaml
+wizard:
+  version: 1
+
+  metadata:
+    name: service_demo
+    description: "Demo package that runs a service"
+    version: "1.0.0"
+    deps: []
+    machine: any
+    architecture: any
+
+  install:
+    steps:
+      - copy:
+          when: { os: posix }
+          from: wcr-service-demo
+          to: ${MACHINE_BIN}/wcr-service-demo
+      - chmod:
+          when: { os: posix }
+          path: ${MACHINE_BIN}/wcr-service-demo
+          mode: 0755
+      - copy:
+          when: { os: windows }
+          from: wcr-service-demo.exe
+          to: ${MACHINE_BIN}/wcr-service-demo.exe
+      - service:
+          when: { os: posix }
+          name: wcr-service-demo
+          command: ${MACHINE_BIN}/wcr-service-demo
+          description: WinConveyoR demo service
+      - service:
+          when: { os: windows }
+          name: wcr-service-demo
+          command: ${MACHINE_BIN}/wcr-service-demo.exe
+          description: WinConveyoR demo service
+
+  uninstall:
+    steps:
+      - remove:
+          when: { os: posix }
+          path: ${MACHINE_BIN}/wcr-service-demo
+      - remove:
+          when: { os: windows }
+          path: ${MACHINE_BIN}/wcr-service-demo.exe

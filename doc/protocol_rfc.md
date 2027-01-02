@@ -1,333 +1,138 @@
-# RFC - WinConveyoR Communication Protocol (WCP)
+# WCR protocol
 
-## 1. Introduction
+The WCR protocol carries the packages between `wcr` and a `wcrmirror` server, and lets `wcrmgr`
+administer this server. The server is in `hosting/mirror-server`, the client in
+`lib/libwconr/src/wcr_client.c`.
 
-Le protocole WCR (WinConveyoR) est un protocole de communication binaire basé sur TCP pour la gestion de dépôts de packages logiciels.
+- [Messages](#messages)
+- [Connection](#connection)
+- [Actions](#actions)
+- [Errors](#errors)
+- [Encryption](#encryption)
+- [Security notes](#security-notes)
 
-### 1.1 Conventions
+## Messages
 
-Les mots-clés "DOIT", "NE DOIT PAS", "REQUIS", "DEVRA", "PEUT" sont interprétés comme décrit dans RFC 2119.
+TCP, port 1674 by default. Each message has a header of 14 bytes, in big-endian order:
 
-## 2. Architecture du Protocole
+| Field | Bytes | Value |
+|-------|-------|-------|
+| `magic` | 4 | `0xffc407ec` |
+| `flags` | 2 | `0`, reserved |
+| `size` | 8 | Size of the payload |
+| `payload` | `size` | JSON object, or raw content |
 
-### 2.1 Couche Transport
+Limits of the server: 2 GiB for a payload, 1 MiB before the client has a session, and 60 seconds
+between two pieces of the same message. A message with another magic or a larger size is refused.
 
-- **Port par défaut**: 1674
-- **Transport**: TCP
-- **Encodage**: UTF-8
-
-### 2.2 Format des Messages
-
-Tous les messages suivent ce format binaire:
-
-```
-+--------+--------+----------------+------------------+
-| MAGIC  | FLAGS  | PAYLOAD_SIZE   | PAYLOAD_CONTENT  |
-| 4 bytes| 2 bytes| 8 bytes        | variable         |
-+--------+--------+----------------+------------------+
-```
-
-#### 2.2.1 Champs du Message
-
-- **MAGIC** (4 octets): Valeur fixe `0xffc407ec` (big-endian)
-- **FLAGS** (2 octets): Réservé pour usage futur (actuellement `0x0000`)
-- **PAYLOAD_SIZE** (8 octets): Taille du contenu en octets (big-endian)
-- **PAYLOAD_CONTENT** (variable): Contenu JSON encodé en UTF-8
-
-#### 2.2.2 Limites
-
-- Taille maximale du payload: 2 Go (2,147,483,648 octets)
-- Les messages dépassant cette limite DOIVENT être rejetés avec une erreur `BufferError`
-
-### 2.3 Format JSON du Payload
-
-Tous les payloads DOIVENT être des objets JSON avec cette structure:
+A request is always a JSON object:
 
 ```json
-{
-  "action": "string",
-  "code": 0,
-  "data": {}
-}
+{"action": "user", "data": {"password": "my-access-key"}}
 ```
 
-#### 2.3.1 Champs JSON
+So is a normal answer. `code` is `0` for a success and `1` for an error:
 
-- **action** (string, REQUIS): Type d'action ou de réponse
-- **code** (integer, REQUIS): Code de statut (0 = succès, 1 = erreur)
-- **data** (object, REQUIS): Données spécifiques à l'action
-
-## 3. Cycle de Vie de la Connexion
-
-### 3.1 Établissement de Connexion
-
-1. Le client établit une connexion TCP au serveur
-2. Le client envoie un message `hello`
-3. Le serveur répond avec un message `hello` contenant le message de bienvenue
-4. La connexion est établie
-
-### 3.2 Session
-
-1. Le client envoie un message `connect` avec authentification
-2. Le serveur crée une session et retourne un `session_id`
-3. Le client utilise ce `session_id` pour toutes les opérations protégées
-
-### 3.3 Terminaison
-
-1. Le client envoie un message `goodbye`
-2. Le serveur répond et ferme la connexion
-3. Toutes les sessions associées sont nettoyées
-
-## 4. Actions du Protocole
-
-### 4.1 hello - Handshake Initial
-
-**Direction**: Client → Serveur → Client
-
-**Requête Client**:
 ```json
-{
-  "action": "hello",
-  "data": {}
-}
+{"action": "user", "data": {"msg": "ok", "session_id": 123456789}, "code": 0}
 ```
 
-**Réponse Serveur**:
-```json
-{
-  "action": "hello",
-  "code": 0,
-  "data": {
-    "msg": "******************************\n*                            *\n*      wcr source server     *\n*                            *\n******************************"
-  }
-}
-```
+Five actions answer with **raw content** instead, marked in the tables below. On error, they
+answer with the JSON object, so check whether the payload is an error object first.
 
-### 4.2 connect - Authentification
+## Connection
 
-**Direction**: Client → Serveur → Client
+1. If the server uses encryption, send `init_rsa`. See [Encryption](#encryption).
+2. Open a session: `user` to read packages, `connect` to administer.
+3. Send the `session_id` in the `data` of every next request.
+4. Finish with `goodbye`.
 
-**Requête Client**:
-```json
-{
-  "action": "connect",
-  "data": {
-    "password": "string"
-  }
-}
-```
+A session belongs to the connection that opened it. It cannot be used from another one.
 
-**Réponse Serveur (Succès)**:
-```json
-{
-  "action": "connect",
-  "code": 0,
-  "data": {
-    "msg": "ok",
-    "session_id": 123456789
-  }
-}
-```
+## Actions
 
-**Réponse Serveur (Échec)**:
-```json
-{
-  "action": "connect",
-  "code": 1,
-  "data": {
-    "msg": "invalid_password"
-  }
-}
-```
+### Without a session
 
-### 4.3 list_packages - Lister les Packages
+| Action | Data | Answer |
+|--------|------|--------|
+| `hello` | | `msg`: a welcome text |
+| `init_rsa` | `key`: public key of the client, PEM | `msg`: `ok` |
+| `user` | `password`: access key (`WCR_ACCESS`) | `session_id`, with the right to read |
+| `connect` | `password`: administrator password (`WCR_PASSWORD`) | `session_id`, with all rights |
+| `goodbye` | | `msg`: `goodbye`, then the server closes the connection |
 
-**Route Protégée**: OUI
+### Read (session of `user` or `connect`)
 
-**Requête Client**:
-```json
-{
-  "action": "list_packages",
-  "data": {
-    "session_id": 123456789
-  }
-}
-```
+| Action | Data | Raw answer |
+|--------|------|------------|
+| `get_hash` | | Checksum of the list of packages |
+| `get_listing` | | One line for each package: `name latest_version checksum` |
+| `get_package_listing` | `package_name` | One line for each build: `version architecture machine location_hash` |
+| `get_package_metadata` | `package_name`, `location_hash` | JSON description of the build |
+| `get_file` | `package_name`, `location_hash` | The archive |
 
-**Réponse Serveur**:
-```json
-{
-  "action": "list_packages",
-  "code": 0,
-  "data": {
-    "packages": ["gcc", "python", "nodejs"]
-  }
-}
-```
+`location_hash` is the SHA-256, in hexadecimal, of the location of the build on the server. Take
+it from `get_package_listing`. Lines end with `\r\n`.
 
-### 4.4 write - Sauvegarder les Modifications
+### Administer (session of `connect`)
 
-**Route Protégée**: OUI
+| Action | Data | Effect |
+|--------|------|--------|
+| `list_packages` | | `packages`: the names |
+| `new_package` | `package_name` | Create an empty package |
+| `add_package_binary` | `package_data`, `archive_size` | Add a build, see below |
+| `add_package` | `package_data`, `package_archive` (base64) | The same in one message |
+| `remove_package` | `package_name`, `package_hash` (a `location_hash`) | Remove a build |
+| `purge_package` | `package_name` | Remove a package and its builds |
+| `undo`, `redo` | | Undo or redo the last change of this session |
+| `write` | | Save the changes on the disk. Without it they are lost. |
+| `list_backups` | | `msg`: list of the backups |
+| `restore_backup` | `backup_name` | Go back to a backup |
+| `disconnect` | | Close the session, not the connection |
 
-**Requête Client**:
-```json
-{
-  "action": "write",
-  "data": {
-    "session_id": 123456789
-  }
-}
-```
+`package_data` is the content of the `infos_...` file made by `wcrpackager`.
 
-**Réponse Serveur**:
-```json
-{
-  "action": "write",
-  "code": 0,
-  "data": {
-    "msg": "ok",
-    "edited_package_count": 5,
-    "edited_instance_count": 12
-  }
-}
-```
+To send an archive with `add_package_binary`: send the request, wait for the answer `ready`, send
+exactly `archive_size` raw bytes **without any header**, then wait for the answer `ok`.
 
-### 4.5 disconnect - Fermer une Session
+## Errors
 
-**Route Protégée**: OUI
+The text is in `data.msg`.
 
-**Requête Client**:
-```json
-{
-  "action": "disconnect",
-  "data": {
-    "session_id": 123456789
-  }
-}
-```
+| `msg` | Meaning |
+|-------|---------|
+| `ko` | A field is missing in `data` |
+| `invalid_password` | Wrong password or access key |
+| `invalid_session_id` | Unknown session |
+| `unauthorized_session` | The session belongs to another connection |
+| `permission_not_match` | The action needs `connect`, not `user` |
+| `not_found`, `package_not_found`, `package_listing_not_found` | Nothing with this name or hash |
+| `action not found: '...'.` | Unknown action. The `action` of the answer is `unknown`. |
+| `failed to parse json message.`, `missing fields in json.` | Malformed request |
+| `server error: ...` | Unexpected failure of the server |
 
-**Réponse Serveur**:
-```json
-{
-  "action": "disconnect",
-  "code": 0,
-  "data": {
-    "msg": "ok"
-  }
-}
-```
+## Encryption
 
-### 4.6 goodbye - Terminer la Connexion
+Encryption is optional and applies to the payloads. The server has an RSA key, and gives its
+public half to the users. The client creates its own key of 2048 bits for each connection and
+sends the public half in `init_rsa`. From then on, each side encrypts with the key of the other.
 
-**Direction**: Client → Serveur → Client
+An encrypted payload is made of:
 
-**Requête Client**:
-```json
-{
-  "action": "goodbye",
-  "data": {}
-}
-```
+| Part | Bytes | Content |
+|------|-------|---------|
+| Key | 256 with a key of 2048 bits | AES-256 key of this message, encrypted with RSA-OAEP (SHA-256) |
+| IV | 16 | Random |
+| Text | Variable | The payload, encrypted with AES-256-CBC and PKCS#7 padding |
 
-**Réponse Serveur**:
-```json
-{
-  "action": "goodbye",
-  "code": 0,
-  "data": {
-    "msg": "goodbye"
-  }
-}
-```
+`init_rsa` itself is encrypted with the key of the server. A server with a key refuses the
+messages that are not encrypted. The [cryptography notes](cryptographic_documentation.md)
+(French) explain these choices.
 
-## 5. Codes d'Erreur
+## Security notes
 
-### 5.1 Codes de Statut
-
-- **0**: Succès
-- **1**: Erreur
-
-### 5.2 Messages d'Erreur Standard
-
-- `"ko"`: Requête malformée (données manquantes)
-- `"invalid_password"`: Mot de passe incorrect
-- `"invalid_session_id"`: Session inexistante
-- `"unauthorized_session"`: Session n'appartenant pas au client
-- `"action not found: '{action}'"`: Action non reconnue
-- `"failed to parse json message"`: JSON invalide
-- `"missing fields in json"`: Champs requis manquants
-
-## 6. Sécurité
-
-### 6.1 Authentification
-
-- Mot de passe envoyé en clair via variable d'environnement `WCR_PASSWORD`
-- **Note**: Cette implémentation n'est PAS sécurisée pour la production
-
-### 6.2 Sessions
-
-- Chaque session est liée à un client spécifique
-- Les sessions sont identifiées par un UUID (128 bits)
-- Les sessions expirent automatiquement à la déconnexion du client
-
-### 6.3 Routes Protégées
-
-Les actions suivantes nécessitent une authentification:
-- `list_packages`
-- `write`
-- `disconnect`
-
-## 7. Recommandations d'Implémentation
-
-### 7.1 Clients
-
-- DOIVENT valider le magic number avant de traiter un message
-- DOIVENT respecter la limite de taille de payload
-- DEVRAIENT implémenter un timeout pour les opérations réseau
-- DEVRAIENT gérer la reconnexion automatique
-
-### 7.2 Serveurs
-
-- DOIVENT rejeter les messages avec magic number invalide
-- DOIVENT limiter le nombre de connexions simultanées
-- DEVRAIENT logger toutes les opérations d'authentification
-- DEVRAIENT implémenter un rate limiting
-
-## 8. Extensions Futures
-
-### 8.1 Propositions
-
-- Chiffrement TLS/SSL
-- Authentification par clé RSA
-- Compression du payload
-- Streaming de packages volumineux
-- Checksum de message
-
-### 8.2 Flags Réservés
-
-Les 2 octets de flags sont réservés pour ces extensions futures.
-
-## 9. Exemple de Session Complète
-
-```
-Client → Server: hello
-Server → Client: hello (avec message de bienvenue)
-Client → Server: connect (avec password)
-Server → Client: connect (avec session_id)
-Client → Server: list_packages (avec session_id)
-Server → Client: list_packages (avec liste)
-Client → Server: write (avec session_id)
-Server → Client: write (avec compteurs)
-Client → Server: disconnect (avec session_id)
-Server → Client: disconnect (confirmation)
-Client → Server: goodbye
-Server → Client: goodbye
-[Connexion fermée]
-```
-
-## 10. Références
-
-- RFC 2119: Key words for use in RFCs
-- JSON: RFC 8259
-- TCP: RFC 793
-- UTF-8: RFC 3629
+- Without encryption, the passwords travel in clear text. Use encryption, or HTTPS, on any
+  network that you do not control.
+- Encryption hides the messages but does not sign them. The raw bytes of `add_package_binary` are
+  not encrypted. The client checks each downloaded archive against its SHA-256.
+- The client must get the public key of the server from a trusted place, not from the connection.

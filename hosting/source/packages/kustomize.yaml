@@ -1,0 +1,22 @@
+name: kustomize
+description: "Customize raw, template-free YAML files for multiple purposes, leaving the original YAML untouched and usable as is"
+homepage: https://github.com/kubernetes-sigs/kustomize
+license: "Apache-2.0"
+license_url: https://raw.githubusercontent.com/kubernetes-sigs/kustomize/kustomize/v{version}/LICENSE
+
+layout: bin
+commands:
+  - kustomize
+
+# arguments of the smoke test, [--version] by default
+test:
+  kustomize: [version]
+
+urls:
+  windows: https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize/v{version}/kustomize_v{version}_windows_amd64.zip
+  linux: https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize/v{version}/kustomize_v{version}_linux_amd64.tar.gz
+
+versions:
+  "5.8.3":
+    windows: "763c4040ff01435bfce39661072452ebdf1cf2808bb91f5708ab4420834fbd42"
+    linux: "cb9e31198d3f63b44848bd0afc4c8efc56e6cfef9c93a4a39a211940e6decd61"

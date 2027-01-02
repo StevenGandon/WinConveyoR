@@ -1,9 +1,10 @@
-import sys
 import pathlib
+import sys
 
-sys.path.append(str(pathlib.Path(__file__).resolve().parent.parent / 'cli' / 'src'))
+sys.path.append(str(pathlib.Path(__file__).resolve().parents[2]))
 
-from ..graphic import *
+from src.graphic import *  # noqa: E402,F403
+
 
 def test_remove_color_and_ansi():
     colored = "\x1b[31mred\x1b[0m"

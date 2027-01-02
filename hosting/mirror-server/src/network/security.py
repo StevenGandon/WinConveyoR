@@ -1,10 +1,13 @@
-from cryptography.hazmat.primitives.asymmetric import rsa, padding
-from cryptography.hazmat.primitives import serialization, hashes
-from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
-from cryptography.hazmat.primitives import padding as sym_padding
-from os import urandom
+from os import O_CREAT, O_TRUNC, O_WRONLY, urandom
+from os import open as open_fd
 
-class SecurityKey(object):
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives import padding as sym_padding
+from cryptography.hazmat.primitives.asymmetric import padding, rsa
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+
+
+class SecurityKey:
     def __init__(self, key):
         self.key = key
 
@@ -28,7 +31,7 @@ class PrivateSecurityKey(SecurityKey):
                 string.encode(encoding),
                 password=password.encode(encoding) if password is not None else b"None",
             )
-        
+
         return (PrivateSecurityKey(private_key))
 
     @staticmethod
@@ -44,18 +47,23 @@ class PrivateSecurityKey(SecurityKey):
         pem = self.key.private_bytes(
             encoding=serialization.Encoding.PEM,
             format=serialization.PrivateFormat.PKCS8,
-            encryption_algorithm=serialization.BestAvailableEncryption(password.encode(encoding) if password is not None else b"None")
+            encryption_algorithm=serialization.BestAvailableEncryption(
+                password.encode(encoding) if password is not None else b"None"
+            ),
         )
 
-        with open(path, 'wb') as fp:
+        # readable by its owner only
+        with open(open_fd(path, O_WRONLY | O_CREAT | O_TRUNC, 0o600), 'wb') as fp:
             fp.write(pem)
 
     def to_string(self, password: str = None, /, encoding = "utf8"):
-        return (self.key.private_bytes(
+        return self.key.private_bytes(
             encoding=serialization.Encoding.PEM,
             format=serialization.PrivateFormat.PKCS8,
-            encryption_algorithm=serialization.BestAvailableEncryption(password.encode(encoding) if password is not None else b"None")
-        ).decode(encoding))
+            encryption_algorithm=serialization.BestAvailableEncryption(
+                password.encode(encoding) if password is not None else b"None"
+            ),
+        ).decode(encoding)
 
     # def decrypt(self, message: bytes):
     #     return self.key.decrypt(
@@ -104,7 +112,7 @@ class PublicSecurityKey(SecurityKey):
             )
 
         return (PublicSecurityKey(public_key))
-    
+
     @staticmethod
     def from_string(string: str, /, encoding = "utf8"):
         public_key = serialization.load_pem_public_key(
@@ -118,7 +126,7 @@ class PublicSecurityKey(SecurityKey):
         public_key = private_key.key.public_key()
 
         return (PublicSecurityKey(public_key))
-    
+
     def write(self, path):
         pem = self.key.public_bytes(
             encoding=serialization.Encoding.PEM,

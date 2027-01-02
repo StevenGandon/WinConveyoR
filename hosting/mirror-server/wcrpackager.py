@@ -1,142 +1,65 @@
 #!/usr/bin/python3
 
-from sys import exit, argv
-from genericpath import isdir
+import sys
+from os.path import getsize, isdir
+from sys import argv, exit
 
 from src import *
 
-def init_typedef():
-    instruction_loader: InstructionLoader = InstructionLoader()
+USAGE = """Usage: {0} <assets directory> <config.yaml>
+       {0} --wizard <config.yaml> <output.WIZARD>
 
-    try:
-        instruction_loader.load(get_resource("assets/wizard/typedef_x64.xml"))
-    except Exception as e:
-        print(e)
+The first form builds a package: <name>_<architecture>_<machine>_<version>.tar.gz and
+its infos_* file are written to ./temp, ready for the add_pkg command of wcrmgr.
+The second form only compiles the procedure, to override the one of a package:
+wcr install <package> --procedure=<output.WIZARD>
+"""
+HELP_OPTIONS = ("-h", "--help", "-?")
+WIZARD_OPTION = "--wizard"
 
-    for typedef in instruction_loader.data_types:
-        size, is_str = instruction_loader.data_types[typedef]
-        WizardArgument._ARGS[typedef] = size
+STYLE = Style.detect(sys.stdout)
 
-        if (is_str):
-            WizardArgument._STR_ARGS.append(typedef)
+def _show(messages):
+    for message in messages:
+        print(STYLE.error(f"{message}") if isinstance(message, ConfigError) else STYLE.warning(f"{message}"))
 
-def init_ops(version):
-    instruction_loader: InstructionLoader = InstructionLoader()
+def build_package(assets_path: str, config_path: str) -> int:
+    if (not isdir(assets_path)):
+        print(STYLE.error(f"{assets_path}: not a directory."))
+        return (1)
 
-    try:
-        instruction_loader.load(get_resource("assets/wizard/instructions_v0.xml"))
-    except Exception as e:
-        print(e)
-
-    if (version not in instruction_loader.instructions_set):
-        print(f"Version '{version}' not found in xml instructions configurations.")
-
-    for item in instruction_loader.instructions_set[version]:
-        YAMLConfigReader._OP_KEYS[item] = instruction_loader.instructions_set[version][item]
-
-def interactive_mode():
-    print("not implemented.")
-
-    return (1)
-
-    print("-===========[ Informations ]===========-")
-    
-    package_name = Dialog.ask_until_given("package name (nodefault): ")
-    package_description = Dialog.ask_with_default(f"package description (default: '{package_name} package.'): ", package_name)
-    package_version = Dialog.ask_with_default(f"package version (default: 1.0.0): ", "1.0.0")
-    package_deps = Dialog.ask_until_empty(f"package dependencies (leave empty to stop defining dependencies): ")
-    package_machine = Dialog.ask_with_default(f"package machine (default: windows): ", "windows")
-    package_architecture = Dialog.ask_with_default(f"package architecture (default: x64): ", "x64")
-
-    pkg_info = PackageInfo(package_name, package_version, package_description, package_deps, package_machine, package_architecture)
-    pkg_builder = PackageBuilder(argv[1], pkg_info)
-
-    print("-===========[ Installation ]===========-")
-
-    package_type = Dialog.ask_enum("package installation type (nodefault) (static, compile, custom): ", ["static", "compile", "custom"])
-
-
-    pkg_builder.wizard.add_section(WizardSection())
-
-    print("-===========[ Content ]===========-")
-
-    pkg_builder.generate_package()
-
-    return (0)
-
-def config_file_mode():
-    config = read_config(argv[2])
+    config, messages = read_config(config_path)
+    _show(messages)
     if (config is None):
         return (1)
 
-    pkg_builder = config.to_package_builder(argv[1])
-
-    pkg_builder.generate_package()
-
+    with ProgressLine("Packing", STYLE) as progress:
+        archive, infos = config.to_package_builder(assets_path).generate_package(progress)
+    print(STYLE.ok(f"{archive} ({human_size(getsize(archive))})"))
+    print(STYLE.ok(infos))
     return (0)
 
-def read_config(config_path):
-    config: YAMLConfigReader = YAMLConfigReader(config_path)
-    config.parse()
-
-    has_error = False
-    while (config.has_message()):
-        msg = config.pop_message()
-
-        if (not has_error and isinstance(msg, ConfigError)):
-            has_error = True
-        print(msg)
-
-    if (has_error):
-        return (None)
-
-    init_ops(config.version)
-    return (config)
-
-# wcrpackager --wizard <config.yaml> <output.WIZARD> : only the compiled procedure,
-# used to override the procedure of a package at install time (F30)
-def wizard_only_mode():
-    if (len(argv) < 4):
-        print(f"{argv[0]}: usage: {argv[0]} --wizard <config.yaml> <output.WIZARD>")
-        return (1)
-
-    init_typedef()
-
-    try:
-        config = read_config(argv[2])
-        if (config is None):
-            return (1)
-        config.to_wizard().write(argv[3])
-    except Exception as e:
-        print(f"{argv[0]}: Failed to generate wizard from config '{argv[2]}'. ({e})")
-        return (1)
+def compile_wizard(config_path: str, output_path: str) -> int:
+    _show(compile_procedure(config_path, output_path))
+    print(STYLE.ok(output_path))
     return (0)
 
 def main() -> int:
-    if (len(argv) < 2):
-        print(f"{argv[0]}: not enough argument.")
-        return (1)
-
-    if (argv[1] == "--wizard"):
-        return (wizard_only_mode())
-
-    if (not isdir(argv[1])):
-        print(f"{argv[0]}: {argv[1]}: not a directory.")
-        return (1)
-    
-    init_typedef()
-    
-    if (len(argv) < 3):
-        print(f"{argv[0]} No config file provided.")
-        #print("no config file provided, starting interactive mode.")
-        #return (interactive_mode())
-        return (1)
+    if (len(argv) > 1 and argv[1] in HELP_OPTIONS):
+        print(USAGE.format(argv[0]))
+        return (0)
 
     try:
-        return (config_file_mode())
+        if (len(argv) == 4 and argv[1] == WIZARD_OPTION):
+            return (compile_wizard(argv[2], argv[3]))
+        if (len(argv) == 3 and argv[1] != WIZARD_OPTION):
+            return (build_package(argv[1], argv[2]))
     except Exception as e:
-        print(f"{argv[0]}: Failed to generate package from config '{argv[2]}'. ({e})")
+        print(STYLE.error(f"failed: {e}"))
         return (1)
+
+    print(USAGE.format(argv[0]))
+    return (1)
 
 if (__name__ == "__main__"):
     exit(main())

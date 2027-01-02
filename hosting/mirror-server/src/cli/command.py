@@ -1,8 +1,10 @@
-class CLICommandArg(object):
+class CLICommandArg:
     ARG_MANDATORY = 0
     ARG_OPTIONAL = 1
 
-    def __init__(self, name="argument", arg_type: int = 0, *, argument_parser = str, argument_checker = None, type_name = "string"):
+    def __init__(
+        self, name="argument", arg_type: int = 0, *, argument_parser=str, argument_checker=None, type_name="string"
+    ):
         self.name = name
         self.type = arg_type
         self.type_name = type_name
@@ -20,11 +22,12 @@ class CLICommandArg(object):
             return (self.parser(value))
         return (value)
 
-class CLICommand(object):
-    def __init__(self, name, command_callback, args: list = None):
+class CLICommand:
+    def __init__(self, name, command_callback, args: list = None, description: str = ""):
         self.name = name
+        self.description = description
 
-        self.args = (args if args is not None else list())
+        self.args = (args if args is not None else [])
         self.callback = command_callback
 
         if (not self._check_order()):
@@ -32,7 +35,7 @@ class CLICommand(object):
 
     def _check_order(self):
         encountered_optional: bool = False
-    
+
         for item in self.args:
             if (not encountered_optional and item.type == CLICommandArg.ARG_OPTIONAL):
                 encountered_optional = True
@@ -48,16 +51,21 @@ class CLICommand(object):
     def _count_mandatory(self):
         return (len(self._get_mandatory()))
 
+    def usage(self) -> str:
+        """what the user types: the active session is added by the program"""
+        return " ".join(
+            f"<{item.name}>" if item.type == CLICommandArg.ARG_MANDATORY else f"[{item.name}]"
+            for item in self.args
+            if (item.name, item.type) != ("session_id", CLICommandArg.ARG_MANDATORY)
+        )
+
     def run_command(self, cli, arguments: list):
-        if (self._count_mandatory() > len(arguments)):
-            print(f"not enough arguments, mandatory arguments are: {tuple(map(lambda x: x.name, self._get_mandatory()))}")
-            return
-        if (len(self.args) < len(arguments)):
-            print(f"too much arguments argument list is: {tuple(map(lambda x: x.name, self.args))}")
+        if (not self._count_mandatory() <= len(arguments) <= len(self.args)):
+            cli.fail(f"usage: {self.name} {self.usage()}".rstrip())
             return
         for i, item in enumerate(arguments):
             if (not self.args[i].check(item)):
-                print(f"invalid argument type for {self.args[i].name}, looking for {self.args[i].type_name}, can't be parsed from {item}")
+                cli.fail(f"{self.args[i].name}: '{item}' is not a valid {self.args[i].type_name}.")
                 return
             arguments[i] = self.args[i].parse(item)
 

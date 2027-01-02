@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import { parseResult } from '../lib/cli';
 import { Package } from '../types';
 
 interface AvailablePackage {
@@ -6,103 +7,70 @@ interface AvailablePackage {
   version: string;
 }
 
+interface InstalledPackage {
+  name: string;
+  version: string;
+  is_dependency: boolean;
+}
+
+interface OutdatedPackage extends InstalledPackage {
+  available: string;
+}
+
 interface PackageContextType {
-  packages: Package[];
   installedPackages: Package[];
   updatablePackages: Package[];
   availablePackages: AvailablePackage[];
   discoverQuery: string;
   setDiscoverQuery: (q: string) => void;
-  isLoading: boolean;
-  addInstalled: (name: string, version?: string) => void;
-  removeInstalled: (name: string) => void;
   refreshInstalled: () => Promise<void>;
   loadAvailable: () => Promise<void>;
 }
 
+// several versions of a package can be installed side by side
+const specOf = (pkg: { name: string; version: string }) => `${pkg.name}:${pkg.version}`;
+
 const PackageContext = createContext<PackageContextType | undefined>(undefined);
 
 export const PackageProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [packages, setPackages] = useState<Package[]>([]);
+  const [installed, setInstalled] = useState<InstalledPackage[]>([]);
+  const [outdated, setOutdated] = useState<OutdatedPackage[]>([]);
   const [availablePackages, setAvailablePackages] = useState<AvailablePackage[]>([]);
   const [discoverQuery, setDiscoverQuery] = useState('');
-  const [isLoading, setIsLoading] = useState(true);
 
   const refreshInstalled = useCallback(async () => {
-    if (!window.electronAPI?.listInstalled) {
-      setIsLoading(false);
-      return;
-    }
-    const result = await window.electronAPI.listInstalled();
-    if (result.code === 0 && result.output.trim()) {
-      try {
-        const match = result.output.match(/\[.*\]/s);
-        if (match) {
-          const list: { name: string; version: string }[] = JSON.parse(match[0]);
-          setPackages(list.map(p => ({
-            name: p.name,
-            version: p.version,
-            isInstalled: true,
-            isUpdatable: false,
-          })));
-        }
-      } catch { /* ignore parse errors */ }
-    }
-    setIsLoading(false);
+    const api = window.electronAPI;
+    if (!api) return;
+    setInstalled(parseResult<InstalledPackage[]>(await api.listInstalled()) ?? []);
+    // asks the sources: the page does not wait for it
+    api.listOutdated().then(result => setOutdated(parseResult<OutdatedPackage[]>(result) ?? []));
   }, []);
 
   const loadAvailable = useCallback(async () => {
-    if (!window.electronAPI?.runSearch) return;
-    const result = await window.electronAPI.runSearch();
-    if (result.code === 0 && result.output.trim()) {
-      try {
-        const match = result.output.match(/\[.*\]/s);
-        if (match) {
-          setAvailablePackages(JSON.parse(match[0]));
-        }
-      } catch { /* ignore */ }
-    }
+    if (!window.electronAPI) return;
+    setAvailablePackages(parseResult<AvailablePackage[]>(await window.electronAPI.runSearch()) ?? []);
   }, []);
 
   useEffect(() => {
     refreshInstalled();
   }, [refreshInstalled]);
 
-  const installedPackages = packages.filter(pkg => pkg.isInstalled);
-
-  // Cross-reference installed packages against the synced source index
-  // (populated by `update` + loadAvailable): a package is updatable when the
-  // available version differs from the installed one — same comparison the CLI
-  // `upgrade` command uses.
-  const availableByName = new Map(availablePackages.map(p => [p.name, p.version]));
-  const updatablePackages = installedPackages
-    .map(pkg => {
-      const availableVersion = availableByName.get(pkg.name);
-      return {
-        ...pkg,
-        availableVersion,
-        isUpdatable: availableVersion !== undefined && availableVersion !== pkg.version,
-      };
-    })
-    .filter(pkg => pkg.isUpdatable);
-
-  const addInstalled = (name: string, version?: string) => {
-    setPackages(prev => {
-      if (prev.some(p => p.name === name)) return prev;
-      return [...prev, { name, version: version ?? 'unknown', isInstalled: true, isUpdatable: false }];
-    });
-  };
-
-  const removeInstalled = (name: string) => {
-    setPackages(prev => prev.filter(p => p.name !== name));
-  };
+  const newVersions = new Map(outdated.map(pkg => [specOf(pkg), pkg.available]));
+  const installedPackages: Package[] = installed.map(pkg => ({
+    name: pkg.name,
+    version: pkg.version,
+    spec: specOf(pkg),
+    isDependency: pkg.is_dependency,
+    availableVersion: newVersions.get(specOf(pkg)),
+    isUpdatable: newVersions.has(specOf(pkg)),
+  }));
+  const updatablePackages = installedPackages.filter(pkg => pkg.isUpdatable);
 
   return (
     <PackageContext.Provider
       value={{
-        packages, installedPackages, updatablePackages,
-        availablePackages, discoverQuery, setDiscoverQuery,
-        isLoading, addInstalled, removeInstalled, refreshInstalled, loadAvailable,
+        installedPackages, updatablePackages, availablePackages,
+        discoverQuery, setDiscoverQuery, refreshInstalled, loadAvailable,
       }}
     >
       {children}

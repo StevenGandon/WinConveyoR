@@ -1,0 +1,22 @@
+name: kops
+description: "Creates and maintains production Kubernetes clusters"
+homepage: https://github.com/kubernetes/kops
+license: "Apache-2.0"
+license_url: https://raw.githubusercontent.com/kubernetes/kops/v{version}/LICENSE
+
+layout: bin
+commands:
+  - kops
+
+# arguments of the smoke test, [--version] by default
+test:
+  kops: [version]
+
+urls:
+  windows: https://github.com/kubernetes/kops/releases/download/v{version}/kops-windows-amd64
+  linux: https://github.com/kubernetes/kops/releases/download/v{version}/kops-linux-amd64
+
+versions:
+  "1.37.0":
+    windows: "0e8ffb18be138fb720d6b9eb414547c3e1d33cbe38e47d8b62ac3b80d0f12d04"
+    linux: "5a76fc85ab2adae61c6331cbbcb1f3ad459584dfc34e80969ea6c7851a723c84"

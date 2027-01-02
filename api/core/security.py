@@ -1,12 +1,18 @@
 from datetime import datetime, timedelta, timezone
+
 import bcrypt
-from jose import jwt, JWTError
+import jwt
+
 from api.core.config import get_settings
+
+BCRYPT_MAX_BYTES = 72       # bcrypt refuses more
 
 def hash_password(password: str) -> str:
     return bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode()
 
 def verify_password(plain: str, hashed: str) -> bool:
+    if len(plain.encode()) > BCRYPT_MAX_BYTES:
+        return False
     return bcrypt.checkpw(plain.encode(), hashed.encode())
 
 def create_access_token(subject: int) -> str:
@@ -20,5 +26,5 @@ def decode_access_token(token: str) -> int | None:
     try:
         payload = jwt.decode(token, settings.SECRET_KEY, algorithms=["HS256"])
         return int(payload["sub"])
-    except (JWTError, KeyError, ValueError):
+    except (jwt.InvalidTokenError, KeyError, ValueError):
         return None

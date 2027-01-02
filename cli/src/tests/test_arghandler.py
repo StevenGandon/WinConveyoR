@@ -1,19 +1,20 @@
-import sys
 import pathlib
+import sys
+
 import pytest
 
-sys.path.append(str(pathlib.Path(__file__).resolve().parent.parent / 'cli' / 'src'))
+sys.path.append(str(pathlib.Path(__file__).resolve().parent.parent))
 
-from ..arghandler import (
-    ArgumentParserSettings,
-    ArgumentParser,
-    TooMuchArguments,
-    TooFewArguments,
+from arghandler import (
     ArgumentExclusionMatch,
     ArgumentInclusionMissing,
     ArgumentNecessaryMissing,
-    InvalidArgumentType,
+    ArgumentParser,
+    ArgumentParserSettings,
     GenericArgument,
+    InvalidArgumentType,
+    TooFewArguments,
+    TooMuchArguments,
 )
 
 

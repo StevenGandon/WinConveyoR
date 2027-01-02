@@ -81,6 +81,10 @@ enum wizard_section_type {
 #define WIZARD_SECTION_FLAG_WINDOWS (1 << 0)
 /** @brief Section targets POSIX systems. */
 #define WIZARD_SECTION_FLAG_POSIX   (1 << 1)
+/** @brief Section is for Linux only (preferred over a POSIX one). */
+#define WIZARD_SECTION_FLAG_LINUX   (1 << 2)
+/** @brief Section is for macOS only (preferred over a POSIX one). */
+#define WIZARD_SECTION_FLAG_MACOS   (1 << 3)
 
 /* ── Endian helpers ──────────────────────────────────────────────────────── */
 
@@ -387,6 +391,14 @@ int wizard_vm_exec(
  * @return 0 on success, -1 on NULL argument, full table or allocation failure.
  */
 int wizard_vm_set_var(struct _wizard_vm_s *vm, const char *name, const char *value);
+
+/**
+ * @brief Gives the VM the package on behalf of which it changes the system
+ *        (variables, registry, shortcuts, services...). Without it those
+ *        instructions fail. The context must outlive the execution.
+ */
+struct integration_ctx_s;
+void wizard_vm_set_integration(struct _wizard_vm_s *vm, const struct integration_ctx_s *ctx);
 
 /**
  * @brief Copies a file (created or truncated), as the @c copy instruction does.

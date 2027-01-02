@@ -1,4 +1,5 @@
 #include "libwconr.h"
+#include "file_utils.h"
 #include "wcr_event_internal.h"
 
 #include <stdio.h>
@@ -8,11 +9,21 @@
 #ifdef _WIN32
     #include <windows.h>
 #else
+    #include <fcntl.h>
     #include <unistd.h>
 #endif
 
-#define WCR_ASSETS_ENV "WCR_ASSETS_PATH"
-#define ASSETS_PATH_PREFIX "assets_path="
+#define WCR_ASSETS_ENV       "WCR_ASSETS_PATH"
+#define ASSETS_PATH_PREFIX   "assets_path="
+#define ASSETS_PATH_MAX      4096
+#define LINE_MAX_SIZE        8192
+#define CACHE_PATH_PREFIX    "cache_path="
+#define ACCESS_KEY_PREFIX    "access_key="
+#define SERVER_PUBKEY_PREFIX "server_pubkey="
+#define ACCESS_USER_PREFIX   "access_user="
+#define CA_FILE_PREFIX       "ca_file="
+#define CLIENT_CERT_PREFIX   "client_cert="
+#define CLIENT_KEY_PREFIX    "client_key="
 
 static char *default_cache_path(void)
 {
@@ -24,30 +35,57 @@ static char *default_cache_path(void)
     if (!home) {
         return NULL;
     }
-    snprintf(buf, sizeof(buf), "%s/cache/wcr", home);
+    if ((size_t)snprintf(buf, sizeof(buf), "%s/cache/wcr", home) >= sizeof(buf))
+        return NULL;
 #else
     home = getenv("HOME");
     if (!home) {
         return NULL;
     }
-    snprintf(buf, sizeof(buf), "%s/.cache/wcr", home);
+    if ((size_t)snprintf(buf, sizeof(buf), "%s/.cache/wcr", home) >= sizeof(buf))
+        return NULL;
 #endif
 
     return strdup(buf);
 }
 
+/* WCR_ASSETS_PATH, NULL if it is not set */
+static char *assets_from_environment(void)
+{
+#ifdef _WIN32
+    /* getenv() misses a variable set by the program itself when it runs on another C runtime
+     * than the library (Python uses the UCRT, MinGW may use msvcrt) */
+    char value[ASSETS_PATH_MAX];
+    DWORD len = GetEnvironmentVariableA(WCR_ASSETS_ENV, value, sizeof(value));
+
+    return len > 0 && len < sizeof(value) ? strdup(value) : NULL;
+#else
+    const char *value = getenv(WCR_ASSETS_ENV);
+
+    return value && *value ? strdup(value) : NULL;
+#endif
+}
+
 static char *default_assets_path(void)
 {
-    const char *env;
+    char *path = assets_from_environment();
 
-    env = getenv(WCR_ASSETS_ENV);
-    if (env && env[0] != '\0')
-        return strdup(env);
 #ifdef WCR_DEFAULT_ASSETS_DIR
-    return strdup(WCR_DEFAULT_ASSETS_DIR);
-#else
-    return NULL;
+    if (!path)
+        path = strdup(WCR_DEFAULT_ASSETS_DIR);
 #endif
+    return path;
+}
+
+/* only a path chosen by the user belongs in the configuration: the default one changes with
+ * each install, and the executables use a temporary folder */
+static int is_default_assets_path(const char *path)
+{
+    char *expected = default_assets_path();
+    int same = expected && strcmp(path, expected) == 0;
+
+    free(expected);
+    return same;
 }
 
 static const char *proto_to_string(protocol_type proto)
@@ -61,8 +99,14 @@ static const char *proto_to_string(protocol_type proto)
 
 static int proto_from_string(const char *s, protocol_type *out)
 {
-    if (strcmp(s, "http") == 0) { *out = PROT_HTTP; return 0; }
-    if (strcmp(s, "wcr") == 0)  { *out = PROT_WCR;  return 0; }
+    if (strcmp(s, "http") == 0) {
+        *out = PROT_HTTP;
+        return 0;
+    }
+    if (strcmp(s, "wcr") == 0) {
+        *out = PROT_WCR;
+        return 0;
+    }
     return -1;
 }
 
@@ -127,21 +171,31 @@ wcr_state *new_state(void)
     return state;
 }
 
+static void free_source(wcr_source *src)
+{
+    free(src->url);
+    free(src->access_key);
+    free(src->server_pubkey_path);
+    free(src->access_user);
+    free(src->ca_file);
+    free(src->client_cert);
+    free(src->client_key);
+    free(src);
+}
+
 void close_state(wcr_state *state)
 {
     size_t i;
 
     if (!state)
         return;
+    wcr_event_forget_state(state);
 
     if (state->sources) {
         for (i = 0; i < state->sources_count; i++) {
             if (!state->sources[i])
                 continue;
-            free(state->sources[i]->url);
-            free(state->sources[i]->access_key);
-            free(state->sources[i]->server_pubkey_path);
-            free(state->sources[i]);
+            free_source(state->sources[i]);
         }
         free(state->sources);
     }
@@ -207,51 +261,125 @@ int wcr_state_add_source(wcr_state *state, protocol_type proto, const char *url)
     return 0;
 }
 
+/* the configuration holds access keys: only its owner can read it */
+static FILE *create_private(const char *path)
+{
+#ifdef _WIN32
+    return fopen(path, "w");        /* the profile of the user is already private */
+#else
+    int fd;
+
+    (void)unlink(path);
+    fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0600);
+    return fd < 0 ? NULL : fdopen(fd, "w");
+#endif
+}
+
+static int write_line(FILE *file, const char *key, const char *value)
+{
+    if (!value)
+        return 0;
+    if (strpbrk(value, "\r\n"))
+        return -1;                  /* it would be read as other settings */
+    return fprintf(file, "%s%s\n", key, value) < 0 ? -1 : 0;
+}
+
+static int write_source(const wcr_state *state, FILE *file, const wcr_source *src)
+{
+    const char *proto_name;
+
+    if (!src || !src->url)
+        return 0;
+    proto_name = proto_to_string(src->proto);
+    if (!proto_name) {
+        wcr_emit(state, WCR_EVENT_WARNING, "[WARNING] write_state: skipping source with unknown proto %d", src->proto);
+        return 0;
+    }
+    if (fprintf(file, "source=%s", proto_name) < 0 || write_line(file, " ", src->url) != 0
+        || write_line(file, ACCESS_KEY_PREFIX, src->access_key) != 0
+        || write_line(file, SERVER_PUBKEY_PREFIX, src->server_pubkey_path) != 0
+        || write_line(file, ACCESS_USER_PREFIX, src->access_user) != 0
+        || write_line(file, CA_FILE_PREFIX, src->ca_file) != 0
+        || write_line(file, CLIENT_CERT_PREFIX, src->client_cert) != 0
+        || write_line(file, CLIENT_KEY_PREFIX, src->client_key) != 0)
+        return -1;
+    return 0;
+}
+
+static int write_settings(const wcr_state *state, FILE *file)
+{
+    size_t i;
+
+    if (write_line(file, CACHE_PATH_PREFIX, state->cache_path) != 0)
+        return -1;
+    if (state->assets_path && !is_default_assets_path(state->assets_path)
+        && write_line(file, ASSETS_PATH_PREFIX, state->assets_path) != 0)
+        return -1;
+    for (i = 0; i < state->sources_count; i++) {
+        if (write_source(state, file, state->sources[i]) != 0)
+            return -1;
+    }
+    return 0;
+}
+
+/* writes a temporary file, then swaps it: a full disk or a crash keeps the previous configuration */
 int write_state(const wcr_state *state, const char *filepath)
 {
+    char tmp_path[PATH_BUFFER_SIZE];
     FILE *file;
-    size_t i;
+    int rc;
+    int n;
 
     if (!state || !filepath)
         return -1;
-
-    file = fopen(filepath, "w");
+    n = snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", filepath);
+    file = n > 0 && (size_t)n < sizeof(tmp_path) ? create_private(tmp_path) : NULL;
     if (!file) {
-        wcr_emit(state, WCR_EVENT_ERROR, "[ERROR] write_state: cannot open %s for writing", filepath);
+        wcr_emit(state, WCR_EVENT_ERROR, "[ERROR] write_state: cannot write next to %s", filepath);
         return -1;
     }
 
-    if (state->cache_path) {
-        fprintf(file, "cache_path=%s\n", state->cache_path);
+    rc = write_settings(state, file);
+    if (fclose(file) != 0)
+        rc = -1;
+    if (rc == 0)
+        rc = replace_file(tmp_path, filepath);
+    if (rc != 0) {
+        wcr_emit(state, WCR_EVENT_ERROR, "[ERROR] write_state: cannot write %s", filepath);
+        (void)remove(tmp_path);
     }
+    return rc;
+}
 
-    /* a path coming from WCR_ASSETS_PATH is not the user's choice (the frozen
-     * executables point it to their temporary extraction dir): never persist it */
-    if (state->assets_path && !getenv(WCR_ASSETS_ENV)) {
-        fprintf(file, "%s%s\n", ASSETS_PATH_PREFIX, state->assets_path);
-    }
+/* a line that follows "source=" and protects this source, 0 if it is something else */
+static int load_source_setting(wcr_state *state, const char *line)
+{
+    wcr_source *last = state->sources_count > 0 ? state->sources[state->sources_count - 1] : NULL;
+    size_t i;
 
-    for (i = 0; i < state->sources_count; i++) {
-        const wcr_source *src = state->sources[i];
-        const char *proto_name;
+    if (!last)
+        return 0;
+    const struct {
+        const char *prefix;
+        char **value;
+    } settings[] = {
+        {ACCESS_KEY_PREFIX, &last->access_key},
+        {SERVER_PUBKEY_PREFIX, &last->server_pubkey_path},
+        {ACCESS_USER_PREFIX, &last->access_user},
+        {CA_FILE_PREFIX, &last->ca_file},
+        {CLIENT_CERT_PREFIX, &last->client_cert},
+        {CLIENT_KEY_PREFIX, &last->client_key},
+    };
 
-        if (!src || !src->url)
+    for (i = 0; i < sizeof(settings) / sizeof(settings[0]); i++) {
+        size_t len = strlen(settings[i].prefix);
+
+        if (strncmp(line, settings[i].prefix, len) != 0)
             continue;
-
-        proto_name = proto_to_string(src->proto);
-        if (!proto_name) {
-            wcr_emit(state, WCR_EVENT_WARNING, "[WARNING] write_state: skipping source with unknown proto %d", src->proto);
-            continue;
-        }
-
-        fprintf(file, "source=%s %s\n", proto_name, src->url);
-        if (src->access_key)
-            fprintf(file, "access_key=%s\n", src->access_key);
-        if (src->server_pubkey_path)
-            fprintf(file, "server_pubkey=%s\n", src->server_pubkey_path);
+        free(*settings[i].value);
+        *settings[i].value = strdup(line + len);
+        return 1;
     }
-
-    fclose(file);
     return 0;
 }
 
@@ -259,7 +387,7 @@ wcr_state *load_state(const char *filepath)
 {
     FILE *file;
     wcr_state *state;
-    char line[1024];
+    char line[LINE_MAX_SIZE];
 
     if (!filepath)
         return NULL;
@@ -272,7 +400,7 @@ wcr_state *load_state(const char *filepath)
 
     state = new_state();
     if (!state) {
-        fclose(file);
+        (void)fclose(file);
         return NULL;
     }
 
@@ -286,27 +414,30 @@ wcr_state *load_state(const char *filepath)
             continue;
         }
 
-        if (strncmp(line, "cache_path=", 11) == 0) {
+        if (strncmp(line, CACHE_PATH_PREFIX, strlen(CACHE_PATH_PREFIX)) == 0) {
             free(state->cache_path);
-            state->cache_path = strdup(line + 11);
+            state->cache_path = strdup(line + strlen(CACHE_PATH_PREFIX));
             if (!state->cache_path) {
                 wcr_emit(state, WCR_EVENT_ERROR, "[ERROR] load_state: strdup failed for cache_path");
                 close_state(state);
-                fclose(file);
+                (void)fclose(file);
                 return NULL;
             }
             continue;
         }
 
         if (strncmp(line, ASSETS_PATH_PREFIX, strlen(ASSETS_PATH_PREFIX)) == 0) {
-            if (getenv(WCR_ASSETS_ENV))
+            char *forced = assets_from_environment();
+
+            free(forced);
+            if (forced)
                 continue;
             free(state->assets_path);
             state->assets_path = strdup(line + strlen(ASSETS_PATH_PREFIX));
             if (!state->assets_path) {
                 wcr_emit(state, WCR_EVENT_ERROR, "[ERROR] load_state: strdup failed for assets_path");
                 close_state(state);
-                fclose(file);
+                (void)fclose(file);
                 return NULL;
             }
             continue;
@@ -330,35 +461,49 @@ wcr_state *load_state(const char *filepath)
 
             if (wcr_state_add_source(state, proto, space + 1) != 0) {
                 close_state(state);
-                fclose(file);
+                (void)fclose(file);
                 return NULL;
             }
             continue;
         }
 
-        #define ACCESS_KEY_PREFIX "access_key="
-        if (strncmp(line, ACCESS_KEY_PREFIX, sizeof(ACCESS_KEY_PREFIX) - 1) == 0
-            && state->sources_count > 0) {
-            wcr_source *last = state->sources[state->sources_count - 1];
-            free(last->access_key);
-            last->access_key = strdup(line + sizeof(ACCESS_KEY_PREFIX) - 1);
-            continue;
-        }
-
-        #define SERVER_PUBKEY_PREFIX "server_pubkey="
-        if (strncmp(line, SERVER_PUBKEY_PREFIX, sizeof(SERVER_PUBKEY_PREFIX) - 1) == 0
-            && state->sources_count > 0) {
-            wcr_source *last = state->sources[state->sources_count - 1];
-            free(last->server_pubkey_path);
-            last->server_pubkey_path = strdup(line + sizeof(SERVER_PUBKEY_PREFIX) - 1);
-            continue;
-        }
+        (void)load_source_setting(state, line);
     }
 
+    /* a part of the configuration would replace the whole file at the next change */
+    if (ferror(file)) {
+        wcr_emit(state, WCR_EVENT_ERROR, "[ERROR] load_state: cannot read %s", filepath);
+        close_state(state);
+        (void)fclose(file);
+        return NULL;
+    }
     state->config_path = strdup(filepath);
 
-    fclose(file);
+    (void)fclose(file);
     return state;
+}
+
+int wcr_state_remove_source(wcr_state *state, const char *url)
+{
+    size_t i;
+    wcr_source *src;
+
+    if (!state || !url)
+        return -1;
+    for (i = 0; i < state->sources_count; i++) {
+        src = state->sources[i];
+        if (!src || !src->url || strcmp(src->url, url) != 0)
+            continue;
+        wcr_mutex_lock(&state->lock);
+        memmove(&state->sources[i], &state->sources[i + 1],
+                (state->sources_count - i - 1) * sizeof(*state->sources));
+        state->sources_count--;
+        wcr_mutex_unlock(&state->lock);
+        free_source(src);
+        state_auto_save(state);
+        return 0;
+    }
+    return -1;
 }
 
 const wcr_source *wcr_state_find_source(const wcr_state *state, const char *url)
@@ -375,24 +520,68 @@ const wcr_source *wcr_state_find_source(const wcr_state *state, const char *url)
     return NULL;
 }
 
-int wcr_source_set_auth(wcr_state *state, size_t index,
-                        const char *access_key,
-                        const char *server_pubkey_path)
+/* NULL if there is nothing to keep. Sets *failed when the copy fails or the value cannot be saved */
+static char *copy_setting(const char *value, int *failed)
+{
+    char *copy;
+
+    if (!value || !*value)
+        return NULL;
+    copy = strpbrk(value, "\r\n") ? NULL : strdup(value);
+    if (!copy)
+        *failed = 1;
+    return copy;
+}
+
+/* replaces the whole protection of a source: on failure, it keeps the previous one */
+int wcr_source_configure(wcr_state *state, size_t index, const wcr_source_auth *auth)
 {
     wcr_source *src;
+    wcr_source *next;
+    int failed = 0;
 
-    if (!state || index >= state->sources_count)
+    if (!state || !auth || index >= state->sources_count || !state->sources[index])
         return -1;
     src = state->sources[index];
-    if (!src)
+    next = (wcr_source *)calloc(1, sizeof(wcr_source));
+    if (!next)
         return -1;
 
-    free(src->access_key);
-    src->access_key = access_key ? strdup(access_key) : NULL;
+    next->proto = src->proto;
+    next->url = copy_setting(src->url, &failed);
+    next->access_key = copy_setting(auth->access_key, &failed);
+    next->server_pubkey_path = copy_setting(auth->server_pubkey_path, &failed);
+    next->access_user = copy_setting(auth->access_user, &failed);
+    next->ca_file = copy_setting(auth->ca_file, &failed);
+    next->client_cert = copy_setting(auth->client_cert, &failed);
+    next->client_key = copy_setting(auth->client_key, &failed);
+    if (failed) {
+        wcr_emit(state, WCR_EVENT_ERROR, "[ERROR] wcr_source_configure: a setting of %s cannot be saved", src->url);
+        free_source(next);
+        return -1;
+    }
 
-    free(src->server_pubkey_path);
-    src->server_pubkey_path = server_pubkey_path ? strdup(server_pubkey_path) : NULL;
-
+    wcr_mutex_lock(&state->lock);
+    state->sources[index] = next;
+    wcr_mutex_unlock(&state->lock);
+    free_source(src);
     state_auto_save(state);
     return 0;
+}
+
+int wcr_source_set_auth(wcr_state *state, size_t index, const char *access_key, const char *server_pubkey_path)
+{
+    wcr_source_auth auth = {0};
+    const wcr_source *src;
+
+    if (!state || index >= state->sources_count || !state->sources[index])
+        return -1;
+    src = state->sources[index];
+    auth.access_key = access_key;
+    auth.server_pubkey_path = server_pubkey_path;
+    auth.access_user = src->access_user;
+    auth.ca_file = src->ca_file;
+    auth.client_cert = src->client_cert;
+    auth.client_key = src->client_key;
+    return wcr_source_configure(state, index, &auth);
 }

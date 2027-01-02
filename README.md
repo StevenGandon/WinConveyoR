@@ -11,6 +11,13 @@ The project aims to fill the gap for a comprehensive, powerful and extensible to
 
 This project is being developed as part of the Technical track of the Epitech Innovative Project and is designed to be highly configurable, secure, modular and scalable for both users and third-party developers.
 
+![The WinConveyoR graphical interface](doc/user/images/gui-discover.png)
+
+**Want to use it now?** Follow the [Quick start](doc/user/quick-start.md), or open the
+[complete user guide](doc/user/README.md).
+
+**Want to change it or build on it?** Read the [developer guide](doc/dev/README.md).
+
 
 ## Badges
 
@@ -22,9 +29,11 @@ This project is being developed as part of the Technical track of the Epitech In
 ## Table of Contents
 
 - [Features](#features)
+- [What WinConveyoR does not do](#what-winconveyor-does-not-do)
 - [Requirements](#requirements)
 - [Installation](#installation)
 - [Usage](#usage)
+- [Documentation](#documentation)
 - [API](#api)
 - [Configuration](#configuration)
 - [Contributing](#contributing)
@@ -40,8 +49,23 @@ This project is being developed as part of the Technical track of the Epitech In
 - Cross Platform
 - GUI Interface
 - Community HUB
-- Offline Mode
-- Auto Update
+- Several versions of a package at the same time
+- System integration: environment variables, `PATH`, shortcuts, services, Windows registry
+- Offline Mode (`search` and `list`)
+- Auto Update (with the optional background service)
+
+
+## What WinConveyoR does not do
+
+- It does not install packages from winget, Chocolatey, apt or any other manager. It uses its
+  own package format and its own sources.
+- It does not provide a public package source yet. You use a source that you were given, or
+  [host your own](doc/user/host-a-mirror.md).
+- It does not compile packages when it installs them: packages contain ready-to-use files.
+- It does not check what a package does. The checksums prove that an archive was not altered,
+  not that it is safe. Use sources that you trust.
+
+The [known limits](doc/user/troubleshooting.md#known-limits) give the details.
 
 
 ## Requirements
@@ -58,9 +82,9 @@ This project is being developed as part of the Technical track of the Epitech In
 - CMake, Make, GCC
 - OpenSSL and zlib development headers
 - Python 3.12 and PyInstaller
-- Internet access during the first build: CMake downloads **curl 8.11.1**
+- Internet access during the first build: CMake downloads **curl 8.24.0**
   (curl.se), **cJSON 1.7.18** (GitHub) and **libxml2 2.14.5** (gitlab.gnome.org)
-- Node.js + npm (GUI only)
+- Node.js 22 or later (GUI only)
 
 
 ## Installation
@@ -78,6 +102,7 @@ Each release contains:
 | `WinConveyoR-<version>-linux-amd64.run` | Linux installer (recommended) |
 | `WinConveyoR-<version>-windows-amd64-setup.exe` | Windows installer (recommended) |
 | `WinConveyoR-<version>-macos-arm64.pkg` | macOS installer |
+| `WinConveyoR-GUI-windows-amd64-setup.exe`, `WinConveyoR-GUI-linux-amd64.AppImage`, `WinConveyoR-GUI-macos-arm64.dmg` | [Graphical interface](doc/user/graphical-interface.md#install-it), with its own `wcr` |
 | `WinConveyoR-linux-amd64.zip`, `WinConveyoR-windows-amd64.zip`, `WinConveyoR-macos-arm64.zip` | Portable archives: `bin/` (wcr + server/dev tools), `lib/` (libwconr + bundled libraries), `include/` |
 | `SHA256SUMS.txt` | Checksums |
 
@@ -92,7 +117,7 @@ sh "WinConveyoR-$VERSION-linux-amd64.run" --accept-license
 ```
 
 It installs to `/usr/local` when run as root, `~/.local` otherwise. Useful options:
-`--prefix DIR`, `--components cli,server,devtools` (or `all`), `--no-modify-path`,
+`--prefix DIR`, `--components cli,server,devtools,daemon` (or `all`), `--no-modify-path`,
 `--uninstall`. Run with `--help` for details.
 
 **Portable archive:**
@@ -111,17 +136,19 @@ libwconr. To verify a download: `sha256sum -c --ignore-missing SHA256SUMS.txt`.
 **From source:**
 
 ```bash
-sudo apt install cmake gcc g++ make libssl-dev zlib1g-dev python3 python3-venv
+sudo apt install git cmake gcc g++ make libssl-dev zlib1g-dev python3 python3-venv
 git clone https://github.com/StevenGandon/WinConveyoR.git
 cd WinConveyoR
-python3 -m venv .venv && . .venv/bin/activate && pip install pyinstaller
+python3 -m venv .venv && . .venv/bin/activate
+pip install pyinstaller ./lib/wrappers/python -r cli/requirements.txt
 bash scripts/lib/build_linux.sh    # -> dist/linux-amd64/lib/libwconr.so
 bash scripts/cli/build_linux.sh    # -> dist/linux-amd64/bin/wcr
 ./dist/linux-amd64/bin/wcr --help
 ```
 
 Run the scripts with `bash`, not `sh`. Optional: `scripts/server/build_linux.sh`
-(mirror tools) and `scripts/devtools/build_linux.sh`. All outputs go to
+(mirror tools, after `pip install -r hosting/mirror-server/requirements.txt`),
+`scripts/daemon/build_linux.sh` and `scripts/devtools/build_linux.sh`. All outputs go to
 `dist/linux-amd64/`.
 
 ### Windows
@@ -138,6 +165,7 @@ run `bin\wcr.exe --help` (add `bin\` to your `PATH` to use `wcr` anywhere).
 PyInstaller, all in your `PATH`. Then, from the repository root:
 
 ```bat
+pip install pyinstaller .\lib\wrappers\python -r cli\requirements.txt
 scripts\lib\build_windows.bat
 scripts\cli\build_windows.bat
 ```
@@ -159,27 +187,43 @@ wcr <command> [package] [options]
 | Command | Description |
 |---------|-------------|
 | `update` (`-u`) | Sync package lists from the configured sources |
-| `search <name>` | Search available packages |
-| `info <name>` | Show package variants |
+| `search [text]` | List or search the available packages |
+| `info <name>[:version]` | Show package variants, or the details of one version |
+| `options <name>` | Show the install options of a package |
 | `install <name>` (`-i`) | Install a package |
 | `uninstall <name>` | Uninstall a package |
+| `purge <name>` | Uninstall a package and delete its data |
 | `list` | List installed packages |
+| `outdated` | List the packages that have a newer version |
 | `upgrade [name]` | Upgrade all packages, or a specific one |
-| `check <name>` | Verify the cached package hash |
+| `check [name]` | Check the package lists, or a downloaded package |
+| `integrations [name]` | Show what packages registered in the system |
+| `source [add\|remove] [address]` | Show, add or remove sources |
 | `register` / `login` | Create an account / log in |
 | `help` (`-h`) | Show help |
 
+Options for `install`: `-y` (default values, no questions), `--prefix DIR`,
+`--set NAME=value,...` and `--procedure FILE`. See
+[Install options](doc/user/install-options.md) and the
+[command reference](doc/user/command-reference.md).
+
 Display options: `--no-color`, `--no-ansi`, `--ascii`, `-ts/--terminal-support`,
-`-chst/--charset`. When the output is not a terminal (pipe, redirect),
-`search`, `list` and `info` print JSON instead of a table.
+`-chst/--charset`. `--json` prints JSON, which is also the
+default for most commands when the output is not a terminal.
 
 ### First `wcr update`
 
-`wcr` downloads packages from **sources** (mirrors). Without configuration it
-tries, in this order, a mirror on your own machine over HTTP
-(`http://localhost:8080`), then over the WCR protocol (`localhost:1674`). To try
-WinConveyoR, start a local WCR mirror with the example packages shipped in the
-repository:
+`wcr` downloads packages from **sources** (mirrors). Without configuration it uses
+the public one, `https://91.134.65.7`:
+
+```console
+$ wcr update
+✓ https://91.134.65.7
+✓ Package lists updated.
+$ wcr install ripgrep
+```
+
+To try your own mirror, start one with the example packages shipped in the repository:
 
 ```bash
 git clone https://github.com/StevenGandon/WinConveyoR.git
@@ -193,40 +237,95 @@ WCR_DIR=/tmp/wcr-mirror python3 wcrmirror.py      # listens on port 1674
 Then, in another terminal:
 
 ```console
+$ wcr source add localhost:1674
 $ wcr update
-wcr update: syncing from http://localhost:8080...
-wcr update: sync failed for http://localhost:8080 (rc=-1).
-wcr update: syncing from localhost:1674...
-wcr update: ok.
+✓ https://91.134.65.7
+✓ localhost:1674
+✓ Package lists updated.
 ```
-
-The `sync failed` line for port 8080 is expected: only the WCR mirror is running.
 The update succeeds as long as one source answers.
 
 ```console
 $ wcr search gcc
-  gcc                             1.0.0
+NAME  VERSION
+gcc   1.0.0
 
-1 package(s) available.
+1 package available.
 ```
 
-To use another mirror, add it as a source (see [Configuration](#configuration)).
+To use another mirror, add it: `wcr source add https://packages.example.org`.
+
+
+## Documentation
+
+| I want to | Read |
+|-----------|------|
+| Install WinConveyoR | [Installation](doc/user/installation.md) |
+| Install my first package | [Quick start](doc/user/quick-start.md) |
+| Use `wcr` every day | [Everyday tasks](doc/user/everyday-tasks.md) and [Command reference](doc/user/command-reference.md) |
+| Add a source | [Configuration](doc/user/configuration.md) |
+| Use the desktop application | [Graphical interface](doc/user/graphical-interface.md) |
+| Run checks and updates in the background | [Background service](doc/user/background-service.md) |
+| Create a package | [Create a package](doc/user/create-a-package.md) |
+| Run a package server | [Host a mirror](doc/user/host-a-mirror.md) |
+| Understand what a package changes | [Versions and system integration](doc/user/versions-and-integration.md) |
+| Solve a problem | [Troubleshooting](doc/user/troubleshooting.md) |
+| Work on WinConveyoR, or use its library | [Developer guide](doc/dev/README.md) |
 
 
 ## API
 
+The API manages the accounts and the packages of the
+[community hub](doc/user/community-hub.md). To start it with its database (Docker needed):
+
+```bash
+cd api
+docker compose up
+```
+
+It listens on <http://localhost:8010>, and <http://localhost:8010/docs> describes every
+request and lets you try them. Set your own `SECRET_KEY` before any real use.
+
+| Request | Effect | Sign-in |
+|---------|--------|---------|
+| `POST /api/v1/auth/register` | Create an account | No |
+| `POST /api/v1/auth/login` | Get an access token | No |
+| `GET /api/v1/users/me` | Your account | Yes |
+| `GET /api/v1/users/{id}` | An account | No |
+| `PUT`, `DELETE /api/v1/users/{id}` | Change or delete your account | Yes |
+| `GET /api/v1/packages?q=text` | List or search the packages | No |
+| `POST /api/v1/packages` | Share a package (`archive` and `config` files) | Yes |
+| `GET /api/v1/packages/{id}` | Details of a package | No |
+| `GET /api/v1/packages/{id}/download` | Download a package | No |
+| `DELETE /api/v1/packages/{id}` | Delete your package | Yes |
+| `GET /api/v1/packages/{id}/source/` | The package as a source, for `wcr install --source` | No |
+
+For the requests that need a sign-in, send the token in the
+`Authorization: Bearer <token>` header:
+
+```bash
+curl -X POST http://localhost:8010/api/v1/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"email": "ann@example.com", "password": "your-password"}'
+```
+
+More in the [hub API guide](doc/dev/hub-api.md).
+
 
 ## Configuration
 
-The client reads its configuration from **`~/.config/wcr/config`**. If the file
-does not exist, `wcr` uses the two default sources above; the file is written
+The client reads its configuration from **`~/.config/wcr/config`**
+(`%USERPROFILE%\.config\wcr\config` on Windows). If the file
+does not exist, `wcr` uses the public source; the file is written
 after the first `wcr update` in which at least one source succeeds.
 
-Format — one `key=value` per line, one `source=` line per mirror, tried in order:
+`wcr source` manages this file for you.
+
+Format — one `key=value` per line, one `source=` line per mirror:
 
 ```ini
 cache_path=/home/<user>/.cache/wcr
-source=http http://localhost:8080
+source=http https://91.134.65.7
 source=wcr localhost:1674
 ```
 
@@ -256,10 +355,21 @@ feature requests and questions are all welcome.
 
 ## Privacy Policy
 
-See our complete [Privacy Policy](https://github.com/StevenGandon/WinConveyoR/blob/dev/doc/privacy_policy.md) for full details on data collection and your rights.
+See our complete [Privacy Policy](doc/privacy_policy.md) for full details on data collection and your rights.
 
 
 ## Authors
 
 - [@Steven GANDON](https://www.github.com/StevenGandon)
 - [@Thomas VIDAL SAVELLI](https://www.github.com/thomasvsl)
+
+
+## Acknowledgements
+
+Thank you to everyone who reports a problem, tests a build, writes documentation or sends
+code. The complete list is on the
+[contributors page](https://github.com/StevenGandon/WinConveyoR/graphs/contributors).
+
+WinConveyoR relies on [curl](https://curl.se), [cJSON](https://github.com/DaveGamble/cJSON),
+[libxml2](https://gitlab.gnome.org/GNOME/libxml2) and OpenSSL. Their licences are in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

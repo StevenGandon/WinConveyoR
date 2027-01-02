@@ -113,12 +113,12 @@ static long vm_expand_ref(struct _wizard_vm_s *vm, const char *ref,
     size_t name_len;
 
     if (!end) {
-        snprintf(vm->error, sizeof(vm->error), "unterminated variable in '%s'", ref);
+        (void)snprintf(vm->error, sizeof(vm->error), "unterminated variable in '%s'", ref);
         return (-1);
     }
     name_len = (size_t)(end - start);
     if (name_len == 0 || name_len >= sizeof(name)) {
-        snprintf(vm->error, sizeof(vm->error), "invalid variable name in '%s'", ref);
+        (void)snprintf(vm->error, sizeof(vm->error), "invalid variable name in '%s'", ref);
         return (-1);
     }
     memcpy(name, start, name_len);
@@ -126,7 +126,7 @@ static long vm_expand_ref(struct _wizard_vm_s *vm, const char *ref,
 
     value = vm_lookup(vm, name);
     if (!value) {
-        snprintf(vm->error, sizeof(vm->error), "unknown variable '${%s}'", name);
+        (void)snprintf(vm->error, sizeof(vm->error), "unknown variable '${%s}'", name);
         return (-1);
     }
     if (vm_buf_append(buf, len, cap, value, strlen(value)) != 0)

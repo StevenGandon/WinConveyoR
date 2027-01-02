@@ -51,8 +51,22 @@
     struct wcr_source_s {
         char *url;
         protocol_type proto;
-        char *access_key;
-        char *server_pubkey_path;
+        char *access_key;           // password of the source
+        char *server_pubkey_path;   // WCR protocol: public key of the server (PEM), encrypts the exchanges
+        char *access_user;          // HTTP(S): user name sent with the access key, "wcr" if NULL
+        char *ca_file;              // HTTPS: certificate trusted for this source, instead of the system ones (PEM)
+        char *client_cert;          // HTTPS: certificate shown to the server (PEM)
+        char *client_key;           // HTTPS: its private key, NULL if it is in the same file (PEM)
+    };
+
+    /* protection of a source: NULL or "" where nothing is needed, see wcr_source_s */
+    struct wcr_source_auth_s {
+        const char *access_key;
+        const char *server_pubkey_path;
+        const char *access_user;
+        const char *ca_file;
+        const char *client_cert;
+        const char *client_key;
     };
 
     /* current state datas of the program */
@@ -98,6 +112,7 @@
         const char **option_values;     // "NAME=value" answers to the package options (missing = default)
         size_t option_values_count;     // number of entries in option_values
         const char *procedure;          // compiled .WIZARD replacing the package procedure (NULL = package one)
+        const char *replace_version;    // upgrade: installed version to replace; its prefix and answers are reused (NULL = none)
     };
 
     /* a field declared by a package (options: section of its wizard) */
@@ -111,6 +126,7 @@
     typedef struct wcr_state_s wcr_state;
     typedef struct wcr_system_s wcr_system;
     typedef struct wcr_source_s wcr_source;
+    typedef struct wcr_source_auth_s wcr_source_auth;
     typedef struct wcr_installed_pkg_s wcr_installed_pkg;
     typedef struct wcr_available_pkg_s wcr_available_pkg;
     typedef struct wcr_pkg_variant_s wcr_pkg_variant;
@@ -123,19 +139,30 @@
 
     struct wcr_state_s *new_state(void);
     void close_state(struct wcr_state_s *__s);
-    int download_package(const unsigned char *http_address, const unsigned char *location);
+    int download_package(const char *http_address, const char *location);
     int write_state(const struct wcr_state_s *state, const char *filepath);
     struct wcr_state_s *load_state(const char *filepath);
     int wcr_state_add_source(struct wcr_state_s *state, protocol_type proto, const char *url);
+    int wcr_state_remove_source(struct wcr_state_s *state, const char *url);
     const struct wcr_source_s *wcr_state_find_source(const struct wcr_state_s *state, const char *url);
     int wcr_source_set_auth(struct wcr_state_s *state, size_t index, const char *access_key, const char *server_pubkey_path);
+    int wcr_source_configure(struct wcr_state_s *state, size_t index, const struct wcr_source_auth_s *auth);
     int sync_package_list(const struct wcr_state_s *state, protocol_type proto, const char *source_uri);
+    int check_package_list(const struct wcr_state_s *state, protocol_type proto, const char *source_uri, struct wcr_hash_check_s *out);
+    int wcr_version_compare(const char *a, const char *b);
     int install_package(const struct wcr_state_s *state, protocol_type proto, const char *source_uri, const char *package_name);
     int install_package_opts(const struct wcr_state_s *state, protocol_type proto, const char *source_uri, const char *package_name, const struct wcr_install_opts_s *opts);
     int get_package_options(const struct wcr_state_s *state, protocol_type proto, const char *source_uri, const char *package_name, const char *prefix, struct wcr_pkg_option_s **out, size_t *out_count);
     int get_procedure_options(const struct wcr_state_s *state, const char *package_name, const char *procedure, const char *prefix, struct wcr_pkg_option_s **out, size_t *out_count);
     void free_package_options(struct wcr_pkg_option_s *list, size_t count);
     int uninstall_package(const struct wcr_state_s *state, const char *package_name);
+    /* deletes the downloaded archives; *out_size (may be NULL) gets the bytes freed */
+    int clean_cache(const struct wcr_state_s *state, size_t *out_size);
+    /* makes the running operation and the next ones fail quickly, undoing what they began;
+     * callable from a signal handler or another thread */
+    void wcr_cancel(void);
+    int wcr_is_cancelled(void);
+    int purge_package(const struct wcr_state_s *state, const char *package_name);
     int record_installed(const struct wcr_state_s *state, const char *name, const char *version, int is_dependency);
     int remove_installed(const struct wcr_state_s *state, const char *name);
     int list_installed(const struct wcr_state_s *state, struct wcr_installed_pkg_s **out, size_t *out_count);

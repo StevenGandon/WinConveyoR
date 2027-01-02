@@ -1,4 +1,4 @@
-class WizardArgument(object):
+class WizardArgument:
     _STR_ARGS = [
     ]
 
@@ -13,7 +13,7 @@ class WizardArgument(object):
         assert self.type in self._ARGS, f"Type '{self.type}' is not registered in {self.__class__.__qualname__}."
 
         return (self._ARGS[self.type])
-    
+
     def to_bytes(self, parent):
         assert self.type in self._ARGS, f"Type '{self.type}' is not registered in {self.__class__.__qualname__}."
         assert self.value is not None, f"Value for '{self.type}' can not be None to convert to byte."
@@ -21,7 +21,11 @@ class WizardArgument(object):
         content = bytearray()
 
         if (self.type in self._STR_ARGS):
-            content.extend(int.to_bytes(parent.add_strndx(self.value), parent.get_str_offset_size(), byteorder=parent.get_endianness()))
+            content.extend(
+                int.to_bytes(
+                    parent.add_strndx(self.value), parent.get_str_offset_size(), byteorder=parent.get_endianness()
+                )
+            )
         else:
             content.extend(int.to_bytes(self.value, self._ARGS[self.type], byteorder=parent.get_endianness()))
 
@@ -29,14 +33,14 @@ class WizardArgument(object):
 
 class WizardArgumentArray(WizardArgument):
     _ARR_COUNT_SIZE = 0x4
-    
+
     def __init__(self, arg_type, values=None):
         super().__init__(arg_type, None)
-        self.values = values if values is not None else list()
+        self.values = values if values is not None else []
 
     def get_size(self):
         return (self._ARR_COUNT_SIZE + super().get_size() * len(self.values))
-    
+
     def to_bytes(self, parent):
         assert self.value is None
 
